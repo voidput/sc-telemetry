@@ -25,13 +25,17 @@ import sys
 import time
 import traceback
 
+import hashlib
+
 import grpc
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from google.protobuf import json_format
 
-from . import alerts, envcompat, gamedata_hub, gamelog, keybinds, mock, paths, people, shipcaps, stubs
+from . import context as ctxmod
+from . import controlstate
+from . import statsdb, alerts, codex, envcompat, gamedata_hub, gamelog, keybinds, missions, mock, paths, people, shipcaps, stubs
 
 STATIC = pathlib.Path(__file__).parent / "static"
 DATA = pathlib.Path(__file__).parent / "data"
@@ -54,9 +58,10 @@ STATUS_PREFIX = "TRIGGER_GAME_ACTION_STATUS_"
 # irreversible / ship-losing actions: bridge refuses them unless the request carries "confirm": true.
 # v_power_toggle powers the whole ship off when it is on (same as v_power_set_off); the thruster-off
 # pair kills flight control in flight, so all of them need the same two-step confirm.
+# v_jettison_volatile_cargo dumps the cargo for good (the game's own Stream Deck plugin holds to confirm it).
 DANGEROUS = frozenset({"v_self_destruct", "v_eject", "v_emergency_exit", "v_power_set_off",
                        "v_power_toggle", "v_power_set_thrusters_off", "v_power_toggle_thrusters",
-                       "v_toggle_qdrive_engagement"})
+                       "v_toggle_qdrive_engagement", "v_jettison_volatile_cargo"})
 
 # series name -> path into the frame dict
 SERIES = {
@@ -85,6 +90,27 @@ def extract_sample(frame: dict | None) -> dict:
     return {k: _num(frame, p) if frame else None for k, p in SERIES.items()}
 
 
+SENTINEL_ABS = 1e30  # the game sends FLT_MAX (3.4028235e38) for "no value" in some float fields
+
+
+def sentinel_paths(frame) -> list[str]:
+    """Dotted paths (list elements by index: `a.b.0.c`) of every number with abs > 1e30 in the frame."""
+    out: list[str] = []
+
+    def walk(v, path):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, f"{path}.{k}" if path else str(k))
+        elif isinstance(v, list):
+            for i, x in enumerate(v):
+                walk(x, f"{path}.{i}" if path else str(i))
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) > SENTINEL_ABS:
+            out.append(path)
+
+    walk(frame, "")
+    return out
+
+
 class Hub:
     def __init__(self):
         self.frame: dict | None = None
@@ -101,6 +127,8 @@ class Hub:
         self.on_session = None            # optional hook(session) after each session change
         self.log_age = None               # optional callable -> seconds since Game.log was last written
         self.signals: gamelog.SignalsState | None = None  # Game.log signals (None = disabled)
+        self.missions: missions.MissionsState | None = None  # Game.log missions / shard history (None = disabled)
+        self.codex: codex.Codex | None = None  # opt-in StarOrg Codex blueprint lookup (None = off / not found)
         self.on_signals = None            # optional hook(public signals) after each session/signals change
         self.shipcaps: shipcaps.ShipCaps | None = None  # game-data capability table (None = not loaded)
         self.keybinds: keybinds.Keybinds | None = None  # action -> game keybind info (None = not loaded)
@@ -111,6 +139,9 @@ class Hub:
         self.people_settings = {"show_names": False, "lookup_orgs": False}  # runtime toggles (not persisted)
         self.orgs: people.OrgLookup | None = None       # opt-in RSI lookup (None = not started)
         self._hook_errors: set[str] = set()  # hook failures already logged (once per hook + error type)
+        self.clock = time.time                # injectable for tests (context timing)
+        self.context = ctxmod.ContextTracker()  # debounced game context (sctelemetry/context.py)
+        self._sentinels: tuple = (None, [])   # (frame object, its sentinel paths): computed once per frame
 
     def _call_hook(self, name: str, fn, arg):
         """Side-output hooks (alert engine) never break the telemetry stream: errors are logged once."""
@@ -204,11 +235,20 @@ class Hub:
             vs = vs.get("state") if isinstance(vs, dict) else None
             if isinstance(vs, dict):
                 self.signals.set_telemetry_vehicle(vs.get("name"), vs.get("class_name"))
+        if self.missions is not None:  # wallet jumps -> payout of a finished run (the balance is not kept)
+            bal = missions.balance_of(d)
+            if bal is not None:
+                self.missions.on_balance(bal, now)
+            vs = d.get("vehicle")
+            vs = vs.get("state") if isinstance(vs, dict) else None
+            cls = vs.get("class_name") if isinstance(vs, dict) else None
+            self.missions.on_ship(cls, missions.actor_mode(d), now, missions.seat_label(d, cls))
         self.frame = d
         self.seq += 1
         self.frames_total += 1
         self.last_frame_at = now
         self._rate.append(now)
+        self.context_view()
         if self.on_frame:
             self._call_hook("on_frame", self.on_frame, d)
 
@@ -244,6 +284,25 @@ class Hub:
         """Game-data capabilities of the current vehicle; None with no vehicle or an unknown class."""
         return self.shipcaps.get(self.vehicle_class()) if self.shipcaps is not None else None
 
+    def context_view(self) -> dict:
+        """Debounced context {mode, master, ship, vehicle_type, since}, advanced to now (staleness has no
+        frame of its own, so every read updates the tracker)."""
+        frame = self.live_frame()
+        return self.context.update(frame, frame is not None, list(self.events), self.clock())["context"]
+
+    def sentinels(self) -> list[str]:
+        """Paths in the current frame whose value is the FLT_MAX "absent" marker; the frame is unchanged."""
+        if self._sentinels[0] is not self.frame:
+            self._sentinels = (self.frame, sentinel_paths(self.frame) if isinstance(self.frame, dict) else [])
+        return list(self._sentinels[1])
+
+    def control_states(self) -> dict:
+        """Every mapped action resolved against the live frame (sctelemetry/controlstate.py)."""
+        a = self.age()
+        frame = self.live_frame()
+        return {"controls": controlstate.control_states(action_index(), frame, self.capabilities()),
+                "frame_age_s": round(a, 1) if a is not None else None, "stale": frame is None}
+
     def snapshot(self, names_ok: bool = False) -> dict:
         """names_ok: the requesting client passed the Origin/Host guard (handles may be included)."""
         a = self.age()
@@ -257,6 +316,8 @@ class Hub:
             "people": self.people_view(names_ok),
             "capabilities": self.capabilities(),
             "sample": {"t": round(time.time(), 3), **extract_sample(self.live_frame())},
+            "context": self.context_view(),
+            "sentinels": self.sentinels(),
         }
 
 
@@ -361,8 +422,59 @@ def signals_recorder(rec):
     return rec_signals
 
 
+DEFAULT_GRPC = "127.0.0.1:50051"
+
+
+def grpc_target() -> str:
+    """--grpc when given; else the address the game logged for its telemetry service (LIVE picks its own
+    port); else the documented default."""
+    if getattr(CFG, "grpc", None):
+        return CFG.grpc
+    return (hub.missions.telemetry_addr if hub.missions is not None else None) or DEFAULT_GRPC
+
+
+_PASS_ATTR = re.compile(r'<Attr\s+name="(?P<name>[^"]*Telemetry[^"]*Pass[^"]*)"\s+value="(?P<value>[^"]*)"', re.I)
+
+
+_PASS_CFG = re.compile(r"(?mi)^\s*server\.game\.telemetry\.passphrase\s*=\s*(?P<value>\S.*?)\s*$")
+
+
+def profile_passphrase(sc_dir, channel) -> str | None:
+    """The telemetry passphrase from the player's profile or their USER.cfg (5.0.203+), or None. Never logged
+    and never served: it only goes into the `authorization` header of the local gRPC calls."""
+    if not sc_dir or not channel:
+        return None
+    base = pathlib.Path(sc_dir) / str(channel)
+    for path, rx in ((base / "user" / "client" / "0" / "Profiles" / "default" / "attributes.xml", _PASS_ATTR),
+                     (base / "USER.cfg", _PASS_CFG)):      # the profile wins: it is what the game saves
+        with contextlib.suppress(OSError):
+            m = rx.search(path.read_text(encoding="utf-8", errors="replace"))
+            if m and m["value"].strip():
+                return m["value"].strip()
+    return None
+
+
+def grpc_metadata():
+    """`authorization: Bearer <passphrase>` for builds that ask for one (5.0.203+), else None. Source:
+    --grpc-passphrase / $SCTELEMETRY_GRPC_PASSPHRASE, else the game's own profile file."""
+    p = getattr(CFG, "grpc_passphrase", None) or profile_passphrase(getattr(CFG, "sc_dir", None),
+                                                                  getattr(CFG, "channel", None))
+    return (("authorization", f"Bearer {p}"),) if p else None
+
+
+def unary_channel():
+    """Shared channel for unary calls, reopened when the target moved (port learned from Game.log)."""
+    target = grpc_target()
+    if app.state.channel is None or app.state.channel_target != target:
+        old, app.state.channel = app.state.channel, grpc.aio.insecure_channel(target)
+        app.state.channel_target = target
+        if old is not None:
+            asyncio.get_running_loop().create_task(old.close())
+    return app.state.channel
+
+
 async def run_grpc(api, apig):
-    hub.source = f"grpc {CFG.grpc}"
+    hub.source = f"grpc {grpc_target()}"
     rec = None
     if CFG.record:
         REC_DIR.mkdir(parents=True, exist_ok=True)
@@ -376,12 +488,13 @@ async def run_grpc(api, apig):
     backoff = 1
     while True:
         try:
-            async with grpc.aio.insecure_channel(CFG.grpc) as ch:
+            hub.source = f"grpc {grpc_target()}"
+            async with grpc.aio.insecure_channel(grpc_target()) as ch:
                 stub = apig.GameTelemetryServiceStub(ch)
                 hub.status = "connecting"
                 await asyncio.wait_for(ch.channel_ready(), timeout=5)
                 hub.status = "connected, waiting for frames"
-                async for msg in stub.TelemetryStream(api.TelemetryStreamRequest()):
+                async for msg in stub.TelemetryStream(api.TelemetryStreamRequest(), metadata=grpc_metadata()):
                     d = to_dict(msg)
                     hub.status = "streaming"
                     hub.push(d)
@@ -465,6 +578,29 @@ class FakeTrigger:
         return STATUS_PREFIX + "OK", "fake: accepted" + (f" (hold {hold_ms} ms)" if hold_ms else "")
 
 
+CHANNEL_SWITCH_EXIT = 75      # EX_TEMPFAIL: "run me again"; the service unit restarts on a non-zero exit
+CHANNEL_WATCH_S = 10.0
+
+
+async def run_channel_watch():
+    """The player moved to another channel (LIVE <-> PTU): this process is built around one channel
+    (log, schema, stores, game data), so it saves what it has and exits; the next start follows the new
+    one. Seen twice in a row before acting, so one stray write to another channel's log does nothing."""
+    seen = None
+    while True:
+        await asyncio.sleep(CHANNEL_WATCH_S)
+        other = paths.newer_channel(pathlib.Path(CFG.sc_dir) if CFG.sc_dir else None, CFG.channel, time.time())
+        if other is None or other != seen:
+            seen = other
+            continue
+        print(f"[channel] the game moved from {CFG.channel} to {other}: restarting to follow it",
+              file=sys.stderr, flush=True)
+        if hub.missions is not None:
+            with contextlib.suppress(Exception):
+                hub.missions.finish()
+        os._exit(CHANNEL_SWITCH_EXIT)
+
+
 async def _guard(name, coro, status=True):
     """Run a background task; an unexpected crash is logged and (status=True) surfaces in hub.status.
     The Game.log tailer passes status=False: it is side context and must never mark telemetry stale."""
@@ -493,8 +629,46 @@ def _data_response(name: str):
     try:
         return JSONResponse(load_data_json(name))
     except (OSError, ValueError) as e:
-        return JSONResponse({"status": "ERROR", "message": f"{name} unavailable: {type(e).__name__}: {e}"},
-                            status_code=500)
+        return _data_error(name, e)
+
+
+def _data_error(name: str, e: Exception):
+    return JSONResponse({"status": "ERROR", "message": f"{name} unavailable: {type(e).__name__}: {e}"},
+                        status_code=500)
+
+
+def action_index() -> dict | None:
+    """controlstate.index_map() of action_state_map.json, cached with it; None when the file is unusable."""
+    key = "index:action_state_map.json"
+    if key not in _data_cache:
+        try:
+            _data_cache[key] = controlstate.index_map(load_data_json("action_state_map.json"))
+        except (OSError, ValueError):
+            return None
+    return _data_cache[key]
+
+
+def etag_of(body) -> str:
+    """Strong ETag of a JSON body (same body -> same tag, across restarts too)."""
+    raw = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return '"' + hashlib.sha256(raw).hexdigest()[:32] + '"'
+
+
+def _etag_matches(request: Request, tag: str) -> bool:
+    inm = request.headers.get("if-none-match")
+    if not inm:
+        return False
+    tags = [t.strip() for t in inm.split(",")]
+    return "*" in tags or any(t.removeprefix("W/") == tag for t in tags)
+
+
+def json_with_etag(request: Request, body, tag: str | None = None):
+    """200 with an ETag, or 304 (no body) when If-None-Match already names it."""
+    tag = tag or etag_of(body)
+    headers = {"ETag": tag, "Cache-Control": "no-cache"}
+    if _etag_matches(request, tag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(body, headers=headers)
 
 
 async def run_gamedata_fetch():
@@ -534,6 +708,7 @@ async def lifespan(app):
     api, apig, types = stubs.load()
     app.state.api, app.state.apig = api, apig
     app.state.channel = None
+    app.state.channel_target = None
     app.state.fake = None
     if CFG.replay:
         src = run_replay()
@@ -543,9 +718,10 @@ async def lifespan(app):
         src = run_grpc(api, apig)
     if CFG.replay or CFG.mock:
         app.state.fake = FakeTrigger(mutate_mock=bool(CFG.mock and not CFG.replay))
-    else:  # one shared channel for unary calls (trigger + list); the stream keeps its own
-        app.state.channel = grpc.aio.insecure_channel(CFG.grpc)
+    # live mode: unary_channel() opens one shared channel for unary calls (trigger + list) on first use
     tasks = [asyncio.create_task(_guard("source", src)), asyncio.create_task(_guard("sampler", run_sampler()))]
+    if getattr(CFG, "channel_auto", False):
+        tasks.append(asyncio.create_task(_guard("channel", run_channel_watch(), status=False)))
     if fetch_task is not None:
         tasks.append(fetch_task)
     global ALERTS
@@ -559,15 +735,31 @@ async def lifespan(app):
     if CFG.mock and not CFG.replay:
         hub.signals, sig_evs = gamelog.mock_signals()
         hub.people = people.mock_people()
+        hub.missions = missions.mock_state()
         sess, sess_evs = gamelog.mock_session()
         hub.set_session(sess, sess_evs + sig_evs)
     elif CFG.game_log_path:
-        tailer = gamelog.GameLogTailer(CFG.game_log_path, channel=CFG.channel, on_change=hub.set_session)
+        hub.missions = missions.MissionsState(missions.Store(missions.STATE_DIR / str(CFG.channel).lower()),
+                                              missions.load_cooldowns(
+                                                  CFG.channel, getattr(CFG, "gamedata", None),
+                                                  gamedata_hub.installed_build(CFG.sc_dir, CFG.channel)))
+        tailer = gamelog.GameLogTailer(CFG.game_log_path, channel=CFG.channel, on_change=hub.set_session,
+                                       missions=hub.missions)
+        hub.missions.ship_name = lambda c: ((hub.shipcaps.info(c) if hub.shipcaps is not None else None)
+                                            or {}).get("display_name")
         hub.session = tailer.session()
         hub.signals = tailer.signals
         hub.people = tailer.people
         hub.log_age = tailer.log_age
         tasks.append(asyncio.create_task(_guard("gamelog", tailer.run(), status=False)))
+    if getattr(CFG, "codex", False) and hub.missions is not None and not CFG.mock:
+        binary = codex.find_binary()
+        if binary:
+            hub.codex = codex.Codex(CFG.channel, sc_dir=CFG.sc_dir, binary=binary)
+            hub.codex.on_gamedata = lambda c: codex_fill_cooldowns(hub.missions, c)
+            tasks.append(asyncio.create_task(_guard("codex", hub.codex.run(), status=False)))
+        else:
+            print("[codex] --codex: no starorg-codex command on PATH; lookup off", file=sys.stderr, flush=True)
     hub.people_settings = {"show_names": bool(getattr(CFG, "show_names", False)),
                            "lookup_orgs": bool(getattr(CFG, "lookup_orgs", False))}
     # --mock handles are synthetic (TestPilot_*): never send them to RSI, whatever the flags say
@@ -580,6 +772,9 @@ async def lifespan(app):
           f"{'on' if hub.people_settings['lookup_orgs'] else 'off'}{' (fake RSI)' if fake_rsi else ''}",
           file=sys.stderr, flush=True)
     yield
+    if hub.missions is not None:
+        with contextlib.suppress(Exception):
+            hub.missions.finish()
     for t in tasks:
         t.cancel()
     if ALERTS is not None:
@@ -595,6 +790,12 @@ app = FastAPI(lifespan=lifespan)
 @app.get("/")
 async def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/missions")
+async def missions_page():
+    """Missions page: contracts, cooldowns, game session, server, logs (polls /api/missions)."""
+    return FileResponse(STATIC / "missions.html", headers={"Cache-Control": "no-cache"})
 
 
 _FAVICON = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
@@ -635,6 +836,94 @@ async def get_signals():
     """Game.log signals (zone, armistice, nearby ship classes + game-data info): no entity ids;
     {"signals": null} when Game.log is disabled."""
     return {"signals": hub.signals_view()}
+
+
+_game_up = [0.0, None]
+
+
+def game_up() -> bool | None:
+    """paths.game_process(), looked up at most every 5 s. None for a replay / mock / explicit log file:
+    there the log is not this machine's running game."""
+    if getattr(CFG, "replay", None) or getattr(CFG, "mock", False) or getattr(CFG, "game_log", None):
+        return None
+    if time.time() - _game_up[0] > 5:
+        _game_up[:] = [time.time(), paths.game_process()]
+    return _game_up[1]
+
+
+@app.get("/api/missions")
+async def get_missions():
+    """Active contracts, cooldowns, shard history, server health, blueprint toasts and earnings
+    (sctelemetry/missions.py). Game.log only is enough; a live stream adds the tracked contract and payouts.
+    Always the complete state. {"available": false, "reason"} when Game.log is disabled."""
+    if hub.missions is None:
+        return missions.unavailable("disabled" if getattr(CFG, "no_game_log", False) else "no_game_log")
+    frame = hub.live_frame()
+    out = hub.missions.public(frame=frame, session=hub.session,
+                              log_age_s=hub.log_age() if hub.log_age else None, game_up=game_up(),
+                              show_balance=bool(getattr(CFG, "show_balance", False)))
+    out.update({k: v for k, v in missions.flight_view(frame, hub.shipcaps).items() if k != "now"})
+    return hub.codex.annotate(out) if hub.codex is not None else out
+
+
+def codex_fill_cooldowns(state, cdx) -> int:
+    """Contract timers from the StarOrg Codex export, for contracts that have none yet (no game-contracts
+    dataset for this build, or a contract it lacks). A packaged or user entry and a dataset entry always win;
+    a packaged shortest-gap-seen still raises the earliest time, as in missions.load_cooldowns. -> rows added."""
+    if state is None or cdx is None:
+        return 0
+    added = 0
+    for name, e in cdx.cooldown_entries().items():
+        have = state.cooldowns.get(name)
+        if have is None:
+            state.cooldowns[name] = e
+            added += 1
+        elif have.get("basis") == "config" and have.get("latest_min") is None:
+            state.cooldowns[name] = {**e, "cooldown_min": max(e["cooldown_min"], min(have["cooldown_min"], e["latest_min"]))}
+            added += 1
+    if added:
+        print(f"[codex] {added} contract timers from the Codex export", file=sys.stderr, flush=True)
+    return added
+
+
+@app.get("/api/stats")
+async def get_stats(channel: str | None = None):
+    """Long-term figures from the local stats database (sctelemetry/statsdb.py): time per region and
+    shard, how connections ended, disconnect codes, days, contracts, ships. One database per game channel
+    (.tmp/missions/<channel>/stats.db): `?channel=live|ptu|...` picks one, default = the channel the
+    bridge follows. `channels` lists the ones that have a database."""
+    cur = str(getattr(CFG, "channel", "") or "").lower()
+    have = sorted(d.name for d in missions.STATE_DIR.glob("*") if (d / "stats.db").is_file())
+    want = (channel or cur).lower()
+    base = {"channel": want, "current": cur, "channels": have}
+    if want == cur and hub.missions is not None and hub.missions.store.db is not None:
+        out = await asyncio.to_thread(hub.missions.store.db.stats)
+    elif want in have and re.fullmatch(r"[a-z0-9-]{1,16}", want):
+        def read():
+            db = statsdb.StatsDB(missions.STATE_DIR / want / "stats.db")
+            try:
+                return db.stats()
+            finally:
+                db.close()
+        out = await asyncio.to_thread(read)
+    else:
+        return {"available": False, **base}
+    out.update(base)
+    for row in out["ships"] + out["seats"]:               # readable ship names from game data
+        info = hub.shipcaps.info(row["class"]) if hub.shipcaps is not None else None
+        row["name"] = (info or {}).get("display_name") or gamelog.display_class(row["class"])
+    return {"available": True, **out}
+
+
+@app.get("/stats")
+async def stats_page():
+    return FileResponse(STATIC / "stats.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/missions/ship")
+async def get_missions_ship():
+    """{now, mode, ship, vitals}: the fast-changing part of /api/missions, for a 1 s poll."""
+    return missions.flight_view(hub.live_frame(), hub.shipcaps)
 
 
 # ---- people (sctelemetry/people.py, docs/telemetry/people-and-lookup.md) -------------------------------
@@ -686,9 +975,31 @@ async def delete_people_cache(request: Request):
 
 
 @app.get("/api/action-states")
-async def get_action_states():
-    """The shared action -> telemetry state map (sctelemetry/data/action_state_map.json), verbatim."""
-    return _data_response("action_state_map.json")
+async def get_action_states(request: Request):
+    """The shared action -> telemetry state map (sctelemetry/data/action_state_map.json), verbatim.
+    ETag + If-None-Match: 304 while the file is unchanged."""
+    name = "action_state_map.json"
+    try:
+        body = load_data_json(name)
+    except (OSError, ValueError) as e:
+        return _data_error(name, e)
+    if "etag:" + name not in _data_cache:
+        _data_cache["etag:" + name] = etag_of(body)
+    return json_with_etag(request, body, _data_cache["etag:" + name])
+
+
+@app.get("/api/control-states")
+async def get_control_states():
+    """Every mapped action resolved on the bridge: {controls: [{action_name, group, text, tone, on, lit, caution,
+    verified, available, reason}], frame_age_s, stale}. Same rules as the OpenDeck plugin's actionstate.js
+    (docs/telemetry/action-state-map.md). Not in the snapshot / SSE: the list is larger than the frame."""
+    return hub.control_states()
+
+
+@app.get("/api/context")
+async def get_context():
+    """Debounced game context {mode, master, ship, vehicle_type, since} (sctelemetry/context.py)."""
+    return hub.context_view()
 
 
 @app.get("/api/shield-faces")
@@ -743,9 +1054,10 @@ def with_keybinds(acts: list[dict]) -> list[dict]:
 
 
 @app.get("/api/actions")
-async def actions():
+async def actions(request: Request):
+    """Triggerable actions + keybinds. ETag + If-None-Match: 304 while the list is unchanged."""
     r = await _actions_raw()
-    return {**r, "actions": with_keybinds(r["actions"])}
+    return json_with_etag(request, {**r, "actions": with_keybinds(r["actions"])})
 
 
 async def _actions_raw():
@@ -757,10 +1069,12 @@ async def _actions_raw():
         return {"actions": c["actions"], **base, "source": "game"}
     # cache empty or expired: re-query (the game returns [] until the player has spawned)
     try:
-        stub = app.state.apig.GameTelemetryServiceStub(app.state.channel)
+        stub = app.state.apig.GameTelemetryServiceStub(unary_channel())
         r = await stub.ListTriggerableActions(app.state.api.ListTriggerableActionsRequest(),
-                                              timeout=TRIGGER_TIMEOUT_S)
+                                              timeout=TRIGGER_TIMEOUT_S, metadata=grpc_metadata())
         acts = normalise_actions(to_dict(r).get("actions"))
+    except AttributeError:  # this build's schema has the stream only (LIVE 4.10): no action RPCs
+        return {"actions": [], **base, "source": "game", "error": "UNIMPLEMENTED this game build has no action RPCs"}
     except (grpc.aio.AioRpcError, asyncio.TimeoutError, OSError) as e:
         err = f"{e.code().name} {e.details()}" if isinstance(e, grpc.aio.AioRpcError) else type(e).__name__
         return {"actions": c["actions"], **base, "source": "game", "error": err}  # serve stale cache if any
@@ -863,8 +1177,8 @@ async def _forward(name, hold_ms, reply):
     if hold_ms is not None:
         req.hold_ms = hold_ms
     try:
-        stub = app.state.apig.GameTelemetryServiceStub(app.state.channel)
-        r = await stub.TriggerGameAction(req, timeout=TRIGGER_TIMEOUT_S)
+        stub = app.state.apig.GameTelemetryServiceStub(unary_channel())
+        r = await stub.TriggerGameAction(req, timeout=TRIGGER_TIMEOUT_S, metadata=grpc_metadata())
     except (grpc.aio.AioRpcError, asyncio.TimeoutError, OSError) as e:
         msg = f"{e.code().name}: {e.details()}" if isinstance(e, grpc.aio.AioRpcError) else type(e).__name__
         return reply(502, "BRIDGE_ERROR", msg, name, hold_ms)
@@ -976,6 +1290,9 @@ async def get_alerts(request: Request):
     n = request.query_params.get("n", "50")
     n = int(n) if n.isdigit() else 50
     return {"recent": [svc._public(a) for a in list(svc.recent)[:max(0, min(n, 50))]],
+            # ids of rules whose condition is true right now: a client can drop a banner once its rule
+            # is no longer listed (event rules such as qt_arrived are never listed)
+            "active": sorted(svc.engine.active_now) if hub.live_frame() is not None else [],
             "rules": svc.rules_summary(), "audio": svc.status(), "boot": svc.boot,
             "config": {"user_file": _rel(svc.user_path), "error": svc.config_error}}
 
@@ -1128,7 +1445,11 @@ async def events(request: Request):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--grpc", default="127.0.0.1:50051")
+    ap.add_argument("--grpc", default=None, metavar="HOST:PORT",
+                    help=f"telemetry service address (default: the one in Game.log, else {DEFAULT_GRPC})")
+    ap.add_argument("--grpc-passphrase", default=envcompat.getenv("GRPC_PASSPHRASE") or None,
+                    help="telemetry passphrase for game builds that ask for one (5.0.203+; default: read from "
+                         "the game's profile file; $SCTELEMETRY_GRPC_PASSPHRASE)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--mock", action="store_true", help="synthetic frames, no game needed")
@@ -1152,6 +1473,12 @@ def main():
                     help="download the installed build's datasets from the public sc-gamedata dumps hub into "
                          ".tmp/gamedata/<channel>/ ($SCTELEMETRY_GAMEDATA_FETCH=1; off by default; "
                          "ignored with --gamedata)")
+    ap.add_argument("--show-balance", action="store_true", default=envcompat.getenv("SHOW_BALANCE") == "1",
+                    help="put the current wallet balance into /api/missions (session.wallet.balance); off by "
+                         "default, never written to disk ($SCTELEMETRY_SHOW_BALANCE=1)")
+    ap.add_argument("--codex", action="store_true", default=codex.enabled_by_env(),
+                    help="add blueprint rewards and owned / missing to /api/missions by running your local "
+                         "starorg-codex tool (read-only, no network; $SCTELEMETRY_CODEX=1)")
     ap.add_argument("--alerts", metavar="PATH", default=envcompat.getenv("ALERTS") or None,
                     help="user alert rules patch ($SCTELEMETRY_ALERTS; default .tmp/alerts.json if present)")
     ap.add_argument("--alerts-audio", default=(envcompat.getenv("ALERTS_AUDIO") or "auto").lower(),
@@ -1174,6 +1501,8 @@ def main():
         ap.error(f"--alerts-audio / $SCTELEMETRY_ALERTS_AUDIO: invalid choice {CFG.alerts_audio!r}")
     sc_dir = paths.find_sc_dir(CFG.sc_dir)
     CFG.sc_dir = str(sc_dir) if sc_dir is not None else None
+    # No channel named anywhere: follow whichever one is being played, also when that changes later.
+    CFG.channel_auto = CFG.channel is None and not (CFG.game_log or CFG.replay or CFG.mock or CFG.no_game_log)
     if CFG.channel is None:
         CFG.channel = paths.default_channel(sc_dir)
     if CFG.channel not in gamelog.CHANNELS:  # argparse does not apply choices to an env-derived default

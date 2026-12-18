@@ -89,7 +89,7 @@ def test_value_annunciator_path_by_master_alt_path(tmp_path):
       return [V("v_ifcs_reset_gmeter_max", fr), V("v_toggle_qdrive_engagement", fr), V("v_flight_advanced_hud_on", fr),
               V("v_light_amplification_toggle", fr)];""")
     assert r == [["peak 12.1 G", "muted", False, False], ["MAJOR!", "crit", False, True],
-                 ["ON", "lit", True, True], ["ON", "lit", True, True]]
+                 ["ON", "lit", True, True], ["ON", "lit", True, False]]
 
 
 def test_doors_absent_and_unsupported_after_failed(tmp_path):
@@ -112,10 +112,25 @@ def test_operator_modes_any_bool_and_caps_gating(tmp_path):
       return [V("v_set_guns_mode", fr), V("v_set_guns_mode", idle), V("v_set_mining_mode", fr, { caps }),
               V("v_set_salvage_mode", fr, { caps }), V("v_set_mining_mode", fr), V("v_set_flight_mode", fr, { caps }),
               g.nocap, g.notes[0].includes("5.0.1"), V("v_set_mining_mode", ship({}), { caps })];""")
+    # no actor.state.operator_mode in these frames (builds before 5.0): the mode buttons say N/A
     assert r == [["GUNS", "lit", True, False], ["NOT GUNS", "muted", False, False],
-                 ["N/A · no mining", "nocap", False, False], ["", "muted", False, False],
-                 ["", "muted", False, True], None, "mining", True,
+                 ["N/A · no mining", "nocap", False, False], ["N/A", "na", False, False],
+                 ["N/A", "na", False, False], ["N/A", "na", False, False], "mining", True,
                  ["N/A · no mining", "nocap", False, False]]
+
+
+def test_operator_mode_field_lights_the_matching_mode_button(tmp_path):
+    r = run(tmp_path, VIEW + """
+      const at = m => ship({}, { actor: { state: { operator_mode: "ACTOR_OPERATOR_MODE_" + m } } });
+      const caps = { caps: { mining: false, salvage: true }, source_build: "5.0.1", display_name: "Test" };
+      return [V("v_set_quantum_mode", at("QUANTUM_NAVIGATION")), V("v_set_flight_mode", at("QUANTUM_NAVIGATION")),
+              V("v_set_scan_mode", at("SCANNING")), V("v_operator_mode_cycle_forward", at("COMBAT")),
+              V("v_set_salvage_mode", at("SALVAGE"), { caps }), V("v_set_mining_mode", at("MINING"), { caps }),
+              V("v_set_flight_mode", at("UNSPECIFIED")), V("v_set_flight_mode", { actor: { state: {} } })];""")
+    assert r == [["QUANTUM", "lit", True, False], ["QUANTUM", "muted", False, False],
+                 ["SCAN", "lit", True, False], ["GUNS", "muted", False, False],   # cycle shows the mode, never lit
+                 ["SALVAGE", "lit", True, False], ["N/A · no mining", "nocap", False, False],  # game data still gates
+                 ["N/A", "na", False, False], ["N/A", "na", False, False]]
 
 
 def test_stale_no_ship_and_stateless(tmp_path):
@@ -127,11 +142,70 @@ def test_stale_no_ship_and_stateless(tmp_path):
                  None, None, None, True, False]
 
 
+def test_ifcs_availability_groups_and_magnified_ui(tmp_path):
+    r = run(tmp_path, VIEW + """
+      const fr = ship({ flight: { settings: { ifcs_speed_limiter: avail(true, true), ifcs_gravity_compensation: avail(true, false),
+        ifcs_stability: avail(false, false), ifcs_core: avail(true, true), ifcs_wind_compensation: avail(false, false),
+        ifcs_command_behaviour: avail(true, true) } } }, { weapons: { settings: { magnified_ui: true } } });
+      return [V("v_ifcs_speed_limiter_toggle", fr), V("v_ifcs_gravity_compensation_on", fr), V("v_ifcs_stability_off", fr),
+              V("v_ifcs_core_on", fr), V("v_ifcs_wind_compensation_toggle", fr), V("v_ifcs_command_off", fr),
+              V("v_weapon_ui_scale_on", fr), V("v_weapon_ui_scale_off", fr), V("v_ifcs_core_toggle", ship({})),
+              V("v_ifcs_speed_limiter_up", fr)];""")
+    assert r == [["ON", "lit", True, True], ["ARMED", "lit", True, True], ["OFF", "lit", True, True],
+                 ["ON", "lit", True, True], ["OFF", "muted", False, True], ["ON", "muted", False, True],
+                 ["ON", "lit", True, True], ["ON", "muted", False, True], ["N/A", "na", False, True], None]
+
+
+def test_salvage_mining_hmd_foip_actions_are_stateless(tmp_path):
+    r = run(tmp_path, """
+      return ["v_salvage_focus_left", "v_salvage_toggle_gimbal_mode", "tractor_beam_vehicle_increase_distance",
+              "v_mining_use_consumable1", "v_toggle_mining_laser_type", "v_jettison_volatile_cargo", "hmd_toggle",
+              "foip_cyclechannel", "v_weapon_gimbals_state_toggle", "v_ifcs_core_toggle"].map(n => L.isStateless(IDX, n));""")
+    assert r == [True, True, True, True, True, True, True, True, False, False]
+
+
+def test_verified_flags_follow_recordings_and_notes():
+    m = json.loads((PKG / "data" / "action_state_map.json").read_text(encoding="utf-8"))
+    g = {x["id"]: x for x in m["groups"]}
+    # seen changing while in the vehicle
+    assert all(g[i]["verified"] is True for i in ("gimbals", "power_thrusters", "power_weapons", "pip_lag", "light_amp"))
+    # never seen changing (prox stays enabled/inactive in every recording), or present but static (doors)
+    assert all(g[i]["verified"] is False for i in ("prox", "power", "vtol", "doors", "door_locks", "stagger", "pip_fade",
+                                                   "prec_lines", "pip_single", "adv_hud", "speed_limiter", "magnified_ui"))
+    for i in ("doors", "door_locks"):
+        assert "13461600" in g[i]["known_issue"] and "OPENED / UNLOCKED" in g[i]["known_issue"]
+        assert "telemetry absent" not in g[i]["known_issue"]
+    assert "SCANNING" in g["operator"]["note"]
+    actions = [a for x in m["groups"] for a in x["actions"]]
+    assert len(actions) == len(set(actions)), "an action is in two groups"
+
+
 def test_every_group_kind_is_supported(tmp_path):
     r = run(tmp_path, """
       const kinds = new Set(["bool", "enum", "availability", "annunciator", "value", "any_bool"]);
       return MAP.groups.filter(g => !kinds.has(g.kind)).map(g => g.id).concat(Object.keys(IDX.byAction).length > 50 ? [] : ["few"]);""")
     assert r == []
+
+
+def test_caution_is_on_or_off_and_only_on_two_state_groups(tmp_path):
+    r = run(tmp_path, """
+      const two = new Set(["bool", "enum", "availability", "any_bool"]);
+      const bad = MAP.groups.filter(g => "caution" in g && (!["on", "off"].includes(g.caution) || !two.has(g.kind)
+        || (g.kind === "enum" && !Array.isArray(g.on)))).map(g => g.id);
+      return [bad, MAP.groups.filter(g => g.caution).map(g => g.id + ":" + g.caution).sort()];""")
+    assert r == [[], ["door_locks:off", "doors:on", "gear:on", "gsafe:off", "power:off", "power_shields:off",
+                      "power_thrusters:off", "power_weapons:off"]]
+
+
+def test_caution_unless_only_with_caution_and_well_formed():
+    m = json.loads((PKG / "data" / "action_state_map.json").read_text(encoding="utf-8"))
+    with_unless = {g["id"]: g for g in m["groups"] if "caution_unless" in g}
+    assert list(with_unless) == ["gear"]  # gear DOWN is a caution in flight, not while landed
+    for g in with_unless.values():
+        cu = g["caution_unless"]
+        assert g.get("caution") in ("on", "off") and set(cu) == {"path", "equals"}
+        assert isinstance(cu["path"], str) and cu["path"] and "[*]" not in cu["path"]
+    assert with_unless["gear"]["caution_unless"] == {"path": "vehicle.state.flight.state.is_landed", "equals": True}
 
 
 def test_face_layouts_by_count(tmp_path):

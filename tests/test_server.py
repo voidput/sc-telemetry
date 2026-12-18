@@ -206,3 +206,90 @@ def test_signals_recorder_strips_ids_and_dedupes(hub):
     assert len(lines) == 1 and set(lines[0]) == {"t", "signals"} and lines[0]["signals"]["armistice"]
     assert not any(x in buf.getvalue() for x in FAKE_IDS)
     assert list(srv.replay_records(buf.getvalue().splitlines())) == []  # replay skips them
+
+
+def test_dangerous_actions_need_confirm(client):
+    assert {"v_self_destruct", "v_eject", "v_jettison_volatile_cargo"} <= srv.DANGEROUS
+    for name in sorted(srv.DANGEROUS):  # refused before anything is forwarded to the game
+        r = client.post("/api/trigger", json={"action_name": name})
+        assert (r.status_code, r.json()["status"]) == (409, "CONFIRM_REQUIRED"), name
+        r = client.post("/api/trigger", json={"action_name": name, "confirm": "true"})  # only a real true counts
+        assert r.status_code == 409, name
+
+
+# ---- resolved control states, context, sentinels, ETags ----------------------------------------------
+
+GEAR = "VEHICLE_COMPONENT_DEPLOYMENT_STATE_"
+
+
+def seated_frame(gear="DEPLOYED", landed=False):
+    return {"actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_SEATED", "crew_role": "ACTOR_CREW_ROLE_PILOT"}},
+            "vehicle": {"state": {"name": "TEST_Ship_000000000001", "class_name": "TEST_Ship",
+                                  "type": "VEHICLE_TYPE_SPACESHIP", "lights_enabled": True,
+                                  "master_mode": {"mode": "VEHICLE_MASTER_MODE_SCM"},
+                                  "flight": {"state": {"gear": GEAR + gear, "is_landed": landed},
+                                             "instruments": {"radar_altitude": 3.4028235e38, "speed": 12.0}}}},
+            "weapons": {"weapons": [{"ready_to_fire": True, "heat": -3.4028235e38}]}}
+
+
+def test_api_control_states(client, hub, monkeypatch):
+    monkeypatch.setattr(srv, "_data_cache", {})
+    r = client.get("/api/control-states").json()
+    assert r["stale"] is True and r["frame_age_s"] is None
+    assert r["controls"] and all(c["available"] is False and c["reason"] == "no data" for c in r["controls"])
+    hub.status = "streaming"
+    hub.push(seated_frame())
+    r = client.get("/api/control-states").json()
+    assert r["stale"] is False and isinstance(r["frame_age_s"], float)
+    by = {c["action_name"]: c for c in r["controls"]}
+    assert set(by["v_lights"]) == {"action_name", "group", "text", "tone", "on", "lit", "caution", "verified",
+                                   "available", "reason"}
+    assert (by["v_lights"]["text"], by["v_lights"]["on"], by["v_lights"]["lit"]) == ("ON", True, True)
+    assert (by["v_toggle_landing_system"]["text"], by["v_toggle_landing_system"]["caution"]) == ("DOWN", True)
+    hub.push(seated_frame(landed=True))
+    by = {c["action_name"]: c for c in client.get("/api/control-states").json()["controls"]}
+    assert by["v_toggle_landing_system"]["caution"] is False and by["v_toggle_landing_system"]["lit"] is True
+    assert "controls" not in hub.snapshot()  # endpoint only: the list is several times the snapshot's size
+
+
+def test_snapshot_context_and_api_context(client, hub):
+    now = [1000.0]
+    hub.clock = lambda: now[0]
+    assert hub.snapshot()["context"] == {"mode": "offline", "vehicle_type": None, "ship": None, "master": None,
+                                         "since": 1000.0}
+    hub.status = "streaming"
+    hub.push(seated_frame())
+    ctx = client.get("/api/context").json()
+    assert ctx == {"mode": "pilot", "vehicle_type": "ship", "ship": "TEST_Ship", "master": "scm", "since": 1000.0}
+    hub.push({"actor": {"state": {"locomotion": "ACTOR_LOCOMOTION_STATE_ON_FOOT"}}})
+    now[0] = 1001.0
+    assert client.get("/api/context").json()["mode"] == "pilot"     # held 1.5 s
+    now[0] = 1002.0
+    assert hub.snapshot()["context"]["mode"] == "onfoot"
+
+
+def test_snapshot_sentinels_leave_frame_unchanged(hub):
+    assert hub.snapshot()["sentinels"] == []
+    f = seated_frame()
+    hub.push(f)
+    snap = hub.snapshot()
+    assert snap["sentinels"] == ["vehicle.state.flight.instruments.radar_altitude", "weapons.weapons.0.heat"]
+    assert snap["frame"]["vehicle"]["state"]["flight"]["instruments"]["radar_altitude"] == 3.4028235e38
+    assert srv.sentinel_paths({"a": True, "b": [1e30, 1.0000001e30, "1e31"]}) == ["b.1"]
+
+
+def test_etag_on_actions_and_action_states(client, monkeypatch):
+    monkeypatch.setattr(srv, "_data_cache", {})
+    monkeypatch.setattr(srv.app.state, "fake", srv.FakeTrigger(mutate_mock=False), raising=False)
+    for path in ("/api/actions", "/api/action-states"):
+        r = client.get(path)
+        tag = r.headers["etag"]
+        assert r.status_code == 200 and tag.startswith('"') and r.json()
+        r2 = client.get(path, headers={"If-None-Match": tag})
+        assert r2.status_code == 304 and r2.content == b"" and r2.headers["etag"] == tag
+        assert client.get(path, headers={"If-None-Match": f'"other", W/{tag}'}).status_code == 304
+        assert client.get(path, headers={"If-None-Match": '"other"'}).status_code == 200
+    monkeypatch.setattr(srv, "_data_cache", {})
+    monkeypatch.setattr(srv, "DATA", srv.DATA / "nowhere")
+    r = client.get("/api/action-states", headers={"If-None-Match": "*"})
+    assert r.status_code == 500 and "etag" not in r.headers

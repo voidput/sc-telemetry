@@ -151,6 +151,49 @@ def _mtime(p: pathlib.Path) -> float:
         return -1.0
 
 
+def newer_channel(sc_dir: pathlib.Path | None, current: str, now: float,
+                  quiet_s: float = 20.0, fresh_s: float = 60.0) -> str | None:
+    """The channel the player moved to, or None. It is another channel whose Game.log was written
+    in the last `fresh_s` seconds while the followed one has been silent for `quiet_s` and is the older
+    of the two. A game that is merely closed (nothing written anywhere) never switches."""
+    if sc_dir is None:
+        return None
+    mine = _mtime(pathlib.Path(sc_dir) / current / "Game.log")
+    if now - mine < quiet_s:
+        return None
+    best, best_t = None, mine
+    for c in CHANNELS:
+        if c == current:
+            continue
+        t = _mtime(pathlib.Path(sc_dir) / c / "Game.log")
+        if t > best_t and now - t <= fresh_s:
+            best, best_t = c, t
+    return best
+
+
+def game_process(proc: pathlib.Path | str = "/proc") -> bool | None:
+    """Is a StarCitizen.exe process alive? True / False on Linux (the game under Wine or Proton shows up
+    in /proc with that name), None where that cannot be told (no /proc: Windows, macOS). Only the program
+    itself counts (process name, or the first argument), never a tool that has the name in its arguments."""
+    root = pathlib.Path(proc)
+    try:
+        pids = [p for p in root.iterdir() if p.name.isdigit()]
+    except OSError:
+        return None
+    if not pids:
+        return None
+    for p in pids:
+        try:
+            if (p / "comm").read_text().strip().lower().startswith("starcitizen"):
+                return True
+            arg0 = (p / "cmdline").read_bytes().split(b"\0", 1)[0].decode("utf-8", "replace")
+        except OSError:
+            continue
+        if re.split(r"[\\/]", arg0)[-1].lower() == "starcitizen.exe":
+            return True
+    return False
+
+
 def default_channel(sc_dir: pathlib.Path | None, env=None) -> str:
     """$SCTELEMETRY_CHANNEL (upper-cased, not validated here), else the channel last played (newest
     Game.log, then newest exe), else LIVE."""

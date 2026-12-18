@@ -42,8 +42,10 @@ FIELDS = ("channel", "build", "env_session", "session_id", "shard", "region_code
           "server_address", "server_port", "location_id", "system", "joined_at", "log_started_at",
           # login queue (cleared on join), backend hub link, last game-server disconnect (no names/IPs)
           "queue_name", "queue_position", "queue_eta_s", "queue_at", "hub", "hub_status", "hub_at",
-          "disconnects", "last_disconnect_reason", "last_disconnect_at", "last_disconnect_uptime_s",
-          "last_disconnect_expected")
+          "disconnects", "last_disconnect_reason", "last_disconnect_cause", "last_disconnect_at",
+          "last_disconnect_uptime_s", "last_disconnect_expected",
+          # timings: last loading screen (seconds it stayed up), last login handshake (seconds)
+          "last_load_s", "login_s")
 # disconnect reasons that are the player's own doing (quit, exit to menu); anything else = dropped
 EXPECTED_DISCONNECT = ("player requested disconnect", "disconnect light", "disconnectlight", "nub destroyed",
                        "before game shutdown")
@@ -59,15 +61,25 @@ _RULES = [
     ("join", re.compile(r"<Join PU> address\[(?P<address>[^\]]*)\] port\[(?P<port>\d*)\] "
                         r"shard\[(?P<shard>[^\]]*)\](?: locationId\[(?P<loc>-?\d+)\])?")),
     ("shard", re.compile(r"<Update Shard Id> New Shard Id: (?P<shard>[A-Za-z0-9_\-]+?)\.?(?:\s|$)")),
-    ("loading", re.compile(r"^Loading screen for (?P<system>[^:]+?) : \S+ closed after")),
+    ("loading", re.compile(r"^Loading screen for (?P<system>[^:]+?) : (?P<rules>\S+) closed after"
+                           r"(?: (?P<secs>[\d.]+) seconds)?")),
     ("queue", re.compile(r"<AccountLoginQueueStatus> .*?queue name (?P<name>\S+) - position (?P<pos>\d+)"
                          r" - eta \(seconds\) (?P<eta>-?\d+)")),
-    ("hub", re.compile(r"<Hub> (?P<state>connected|disconnected)(?: - (?:status|initiate)\[(?P<code>-?\d+)\])?")),
+    # 5.0 login queue: "<CHubClient> [LegacyLoginQueue] {READY} LoginQueue[0]". Only READY has been seen;
+    # any other {STATE} is taken as "still waiting" at position N (that wording is unverified)
+    ("login_queue", re.compile(r"\[LegacyLoginQueue\] \{(?P<state>[A-Z_]+)\} LoginQueue\[(?P<pos>\d+)\]")),
+    # skips (never captures) handle[...] between "Fully authenticated" and the duration
+    ("login", re.compile(r"<CLoginSession> \[CompleteAuthentication\] \{success\} Fully authenticated\b.*? "
+                         r"in (?P<secs>[\d.]+)s\b")),
+    # older builds: "<Hub> connected|disconnected"; 5.0: "<CHubClient> connected - status[0]" (its disconnect
+    # line has not been seen yet: assumed to keep the same wording)
+    ("hub", re.compile(r"<(?:Hub|CHubClient)> (?P<state>connected|disconnected)"
+                       r"(?: - (?:status|initiate)\[(?P<code>-?\d+)\])?")),
     # skips (never captures) remoteAddr/localAddr/session/node_id/nickname/playerGEID between the groups
     ("disconnect", re.compile(r"<Channel Disconnected> cause=(?P<cause>-?\d+) reason=\"(?P<reason>[^\"]*)\""
                               r".*?gamerules=\"(?P<rules>[^\"]*)\"(?:.*?uptime_secs=(?P<up>[\d.]+))?")),
 ]
-_SEARCH = ("join", "shard", "queue", "hub", "disconnect")
+_SEARCH = ("join", "shard", "queue", "login_queue", "login", "hub", "disconnect")
 
 
 def parse_ts(ts: str | None) -> float | None:
@@ -102,9 +114,14 @@ def parse_line(line: str) -> dict | None:
         elif kind == "shard":
             ev["shard"] = g["shard"]
         elif kind == "loading":
-            ev["system"] = system_name(g["system"].strip())
+            ev.update(system=system_name(g["system"].strip()), rules=g["rules"],  # rules: SC_Frontend, EA_<mode>
+                      secs=float(g["secs"]) if g["secs"] else None)
         elif kind == "queue":
             ev.update(name=g["name"], position=int(g["pos"]), eta_s=int(g["eta"]))
+        elif kind == "login_queue":
+            ev.update(state=g["state"], position=int(g["pos"]))
+        elif kind == "login":
+            ev["secs"] = float(g["secs"])
         elif kind == "hub":
             ev.update(state=g["state"], code=int(g["code"]) if g["code"] else None)
         elif kind == "disconnect":
@@ -131,8 +148,13 @@ def channel_from_exe(path: str) -> str | None:
     return None
 
 
+SYSTEM_NAMES = {"pu": "Persistent Universe"}  # loading-screen tokens that are not a star system name
+
+
 def system_name(raw: str) -> str:
-    return "Main menu" if raw.lower().startswith("frontend") else raw
+    if raw.lower().startswith("frontend"):
+        return "Main menu"
+    return SYSTEM_NAMES.get(raw.lower(), raw)
 
 
 def parse_shard(shard: str | None) -> dict:
@@ -221,6 +243,8 @@ class SessionState:
             self._set_shard(ev["shard"])
             if had:
                 out.append({"type": "SESSION_SHARD_CHANGE", "t": t, "detail": self._shard_label()})
+        elif k == "loading" and ev.get("secs") is not None and ev["system"] == self.f["system"]:
+            self.f["last_load_s"] = ev["secs"]  # same place again: timing only, no SESSION_SYSTEM
         elif k == "loading" and ev["system"] != self.f["system"]:
             if ev["system"] == "Main menu" and (self.f["joined_at"] or self.f["shard"]):
                 left = self._shard_label()  # back at the menu: the shard session is over
@@ -228,6 +252,8 @@ class SessionState:
                 self.f.update(server_address=None, server_port=None, location_id=None, joined_at=None)
                 out.append({"type": "SESSION_LEAVE", "t": t, "detail": left})
             self.f["system"] = ev["system"]
+            if ev.get("secs") is not None:
+                self.f["last_load_s"] = ev["secs"]
             out.append({"type": "SESSION_SYSTEM", "t": t, "detail": ev["system"]})
         elif k == "queue":
             moved = ev["position"] != self.f["queue_position"]
@@ -237,6 +263,17 @@ class SessionState:
                 eta = fmt_secs(self.f["queue_eta_s"])
                 out.append({"type": "SESSION_QUEUE", "t": t,
                             "detail": f"position {ev['position']}" + (f", ETA {eta}" if eta else "")})
+        elif k == "login_queue":
+            if ev["state"] == "READY":
+                self._clear_queue()  # through the queue (seen with LoginQueue[0] on every 5.0 login)
+            else:
+                moved = ev["position"] != self.f["queue_position"]
+                self.f.update(queue_name="legacy", queue_position=ev["position"], queue_eta_s=None,
+                              queue_at=ev.get("ts"))
+                if moved:
+                    out.append({"type": "SESSION_QUEUE", "t": t, "detail": f"position {ev['position']}"})
+        elif k == "login":
+            self.f["login_s"] = ev["secs"]
         elif k == "hub":
             was = self.f["hub"]
             self.f.update(hub="up" if ev["state"] == "connected" else "down", hub_status=ev["code"], hub_at=ev.get("ts"))
@@ -253,8 +290,9 @@ class SessionState:
             self._last_dc = (t, reason)
             expected = any(x in reason.lower() for x in EXPECTED_DISCONNECT)
             self.f["disconnects"] += 1
-            self.f.update(last_disconnect_reason=reason, last_disconnect_at=ev.get("ts"),
-                          last_disconnect_uptime_s=ev["uptime_s"], last_disconnect_expected=expected)
+            self.f.update(last_disconnect_reason=reason, last_disconnect_cause=ev["cause"],
+                          last_disconnect_at=ev.get("ts"), last_disconnect_uptime_s=ev["uptime_s"],
+                          last_disconnect_expected=expected)
             up = fmt_secs(ev["uptime_s"])
             out.append({"type": "SESSION_DISCONNECT" if expected else "SESSION_DROPPED", "t": t,
                         "detail": reason + (f" (after {up})" if up else "")})
@@ -281,6 +319,10 @@ _SIG_RULES = [  # (kind, cheap substring prefilter, regex)
         r"<Local Route Guard - [^>]*>.*?\| NOT [A-Z]+ \| " + _ENT + r"\|CSCItemNavigation::PostInitialize")),
     ("qt_arrived", "<Quantum Drive Arrived", re.compile(
         r"<Quantum Drive Arrived - [^>]*>.*?\| NOT [A-Z]+ \| " + _ENT + r"\|")),
+    # the local player picks a QT target / asks for a fuel estimate: names the ship the player routes.
+    # Used only as an own-ship hint when telemetry gives the class but no entity id (CL 13461600+)
+    ("own_route", "Quantum Target - Local>", re.compile(
+        r"<Player (?:Selected|Requested Fuel to) Quantum Target - Local>.*?\| NOT [A-Z]+ \| " + _ENT + r"\|")),
     ("notification", "<SHUDEvent_OnNotification>", re.compile(
         r'<SHUDEvent_OnNotification> Added notification "(?P<text>[^"]*)"')),
     ("vehicle_released", "<Vehicle Control Flow>", re.compile(
@@ -367,6 +409,7 @@ class SignalsState:
             self.own_log: tuple[str, str] | None = None  # (class, eid) last piloted (Vehicle Control Flow)
             self._log_stamp = 0
             self._own_seen: set[str] = set()  # every entity piloted this session: yours, never "nearby"
+            self._route_hint: tuple[str, str] | None = None  # (class, eid) of the last own_route line
             self._pending: list[tuple[float | None, str, str]] = []  # new sightings not yet announced
             self._corpse: list | None = None  # [burst start t, t, count, touched_this_step]
             self._last_emit = float("-inf")
@@ -401,7 +444,18 @@ class SignalsState:
             if sp:
                 self._own_seen.add(sp[1])  # stays yours after telemetry moves on to another ship
                 self._forget(sp[1])
+            else:  # CL 13461600+: display name without an entity id; a Game.log route line can name it
+                self._adopt_route_hint()
             self.version += 1
+
+    def _adopt_route_hint(self):
+        """Telemetry knows the class but not the entity: take the entity id from the last own_route line
+        when its class is the telemetry class (another ship of that class would not be routed by you)."""
+        h, own = self._route_hint, self._tele_own
+        if h and own and own[1] is None and own[0] and own[0] == h[0]:
+            self._tele_own = h
+            self._own_seen.add(h[1])
+            self._forget(h[1])
 
     # -- folding -------------------------------------------------------------------------------
     def _sight(self, cls, eid, t):
@@ -442,6 +496,9 @@ class SignalsState:
                 disp = display_class(ev["class"])
                 out.append({"type": "QT_ARRIVED", "t": t, "class": ev["class"], "self": own,
                             "detail": ("You (" + disp + ")" if own else disp) + " arrived from quantum"})
+            elif k == "own_route":
+                self._route_hint = (ev["class"], ev["eid"])
+                self._adopt_route_hint()
             elif k == "notification":
                 z = classify_zone(ev["text"])
                 if z:
@@ -534,11 +591,15 @@ class GameLogTailer:
     """Follow one Game.log path. step() does one poll (sync, testable); run() loops it off the event
     loop (asyncio.to_thread) and dispatches on_change back onto the loop."""
 
-    def __init__(self, path, channel: str | None = None, on_change=None, poll_s: float = POLL_S):
+    def __init__(self, path, channel: str | None = None, on_change=None, poll_s: float = POLL_S, missions=None):
         self.path = pathlib.Path(path)
+        self.missions = missions  # optional missions.MissionsState: fed every line, reset with the log
+        self._mis_ver = None
         self.state = SessionState(channel)
         self.signals = SignalsState()  # nearby ships / zone / QT / corpse, reset with the session
         self._sig_ver = None
+        if missions is not None:  # own-ship test for <Vehicle Destroyed>: ids stay inside the bridge
+            missions.is_own_ship = lambda eid: eid in self.signals._own_ids()
         self.people = people.PeopleState()  # handles seen this session (memory only; sctelemetry/people.py)
         self._ppl_ver = None
         self.on_change = on_change  # callable(session_dict, events) after a poll that changed anything
@@ -561,6 +622,8 @@ class GameLogTailer:
         self.state.reset()
         self.signals.reset()
         self.people.reset()
+        if self.missions is not None:
+            self.missions.reset()
 
     def step(self) -> list[dict]:
         """Poll once: detect rotation, read new complete lines, fold them. Returns session events."""
@@ -604,7 +667,8 @@ class GameLogTailer:
         except OSError:
             return []
         changed = (rotated or not self.found or events or self.state.as_dict() != self._last
-                   or self.signals.version != self._sig_ver or self.people.version != self._ppl_ver)
+                   or self.signals.version != self._sig_ver or self.people.version != self._ppl_ver
+                   or (self.missions is not None and self.missions.version != self._mis_ver))
         self.found = True
         if changed:
             self._notify(events)
@@ -613,6 +677,11 @@ class GameLogTailer:
     def _fold(self, line: str) -> list[dict]:
         self.people.feed(line)  # own parser + toast joiner; never emits events (they would carry names)
         ev = parse_line(line)
+        if self.missions is not None:
+            if ev:
+                self.missions.on_session_event(ev)
+            else:
+                self.missions.feed(line)
         if ev:
             evs = self.state.apply(ev)
             if ev["kind"] == "log_started":
@@ -628,6 +697,7 @@ class GameLogTailer:
         self._last = self.state.as_dict()
         self._sig_ver = self.signals.version
         self._ppl_ver = self.people.version
+        self._mis_ver = self.missions.version if self.missions is not None else None
         if not self.on_change:
             return
         if self._dispatch:

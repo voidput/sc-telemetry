@@ -410,6 +410,137 @@ def test_default_rules_valid_and_all_kinds_used():
     assert all(r["speech"] is None or len(r["speech"]) <= 40 for r in cfg["rules"])  # short + speakable
 
 
+def _default_engine(*ids):
+    cfg, err = A.load_config(None)
+    assert err is None
+    rules = [dict(r, cooldown_s=0, debounce_s=0) for r in cfg["rules"] if r["id"] in ids]
+    assert len(rules) == len(ids)
+    return engine(*rules)
+
+
+def _actor(temp=36.5, rad=0.0, health=100.0):
+    f = frame()
+    f["actor"]["vitals"] = {"health": {"current": health, "max": 100.0},
+                            "body_temperature": {"current": temp, "max": 100.0}}
+    f["actor"]["environment"] = {"ambient_radiation_rate": rad}
+    return f
+
+
+def test_default_radiation_needs_a_real_dose_and_escalates():
+    e = _default_engine("radiation", "radiation_critical")
+    got = feed(e, [_actor(rad=r) for r in (0.0, 0.05, 0.29, 0.3, 0.5, 0.7, 0.25, 0.1, 0.4)])
+    # a trace (0.05, 0.29) is silent; 0.7 is the critical rule alone; warn re-arms below 0.2
+    assert got == [(0.3, "radiation"), (0.5, "radiation_critical"), (0.8, "radiation")]
+
+
+def test_default_body_temperature_bands_use_current_not_max():
+    ids = ("body_cold", "body_cold_critical", "body_hot", "body_hot_critical")
+    assert feed(_default_engine(*ids), [_actor(t) for t in (36.5, 35.4, 37.9, 38.9)]) == []  # normal range
+    assert feed(_default_engine(*ids), [_actor(t) for t in (36.5, 35.0, 34.0)]) == [(0.1, "body_cold"),
+                                                                                    (0.2, "body_cold_critical")]
+    assert feed(_default_engine(*ids), [_actor(t) for t in (36.5, 39.0, 40.2)]) == [(0.1, "body_hot"),
+                                                                                    (0.2, "body_hot_critical")]
+    assert feed(_default_engine(*ids), [_actor(36.5), _actor(20.0, health=0.0)]) == []  # a corpse cooling is silent
+
+
+def _cm(decoys=48, noise=20, role="ACTOR_CREW_ROLE_PILOT", game="GAME_STATE_IN_GAME", **extra):
+    f = frame()
+    f["actor"]["state"]["crew_role"] = role
+    if decoys is not None or noise is not None:
+        f["weapons"] = {"countermeasures": [{"type": "COUNTERMEASURE_TYPE_" + t, "amount": n}
+                                            for t, n in (("DECOY", decoys), ("NOISE", noise)) if n is not None]}
+    if game is not None:
+        f["game"] = {"state": game, "menu_open": False, **extra}
+    return f
+
+
+def test_derive_countermeasure_counts_by_type():
+    e = engine(BOOST)
+    d = e.derive(_cm(7, 0))
+    assert (d["decoys"], d["noise"]) == (7.0, 0.0)
+    d = e.derive(_cm(None, 3))
+    assert "decoys" not in d and d["noise"] == 3.0          # a type the frame does not list has no count
+    assert "decoys" not in e.derive(frame()) and "noise" not in e.derive(frame())
+    odd = frame()
+    odd["weapons"] = {"countermeasures": [None, {"type": 5, "amount": 1}, {"type": "COUNTERMEASURE_TYPE_DECOY"}]}
+    assert "decoys" not in e.derive(odd)
+
+
+def test_default_countermeasures_empty_in_pilot_seat_only():
+    e = _default_engine("decoys_empty", "noise_empty")
+    got = feed(e, [_cm(d, n) for d, n in ((48, 20), (2, 20), (0, 20), (0, 0), (0, 0), (1, 0), (0, 0))])
+    assert got == [(0.2, "decoys_empty"), (0.3, "noise_empty"), (0.6, "decoys_empty")]  # re-armed at 1
+    # gunner / crew seats always read 0: never "empty"
+    e = _default_engine("decoys_empty", "noise_empty")
+    assert feed(e, [_cm(48, 20)] + [_cm(0, 0, role=r) for r in ("ACTOR_CREW_ROLE_GUNNER", "ACTOR_CREW_ROLE_CREW")]) == []
+    # no countermeasures list, or the type missing from it: no value, no alert
+    e = _default_engine("decoys_empty", "noise_empty")
+    assert feed(e, [_cm(None, None), _cm(None, None), _cm(None, 20), _cm(None, 20)]) == []
+
+
+def test_default_countermeasures_ignore_the_seat_entry_fill():
+    e = A.AlertEngine(A.merge({"settings": {"max_eval_hz": 1000}, "rules": [
+        r for r in A.load_defaults()["rules"] if r["id"] in ("decoys_empty", "noise_empty")]}, None))
+    out = []
+    # the game fills countermeasures over ~0.5 s after entering the seat (0 -> 10 -> 48): baseline + settle
+    for i, (d, n) in enumerate([(0, 0)] * 3 + [(10, 4)] * 2 + [(48, 20)] * 30):
+        out += e.evaluate_frame(_cm(d, n), i * 0.1)
+    assert out == []
+    # a one-frame 0 is held back by the 1 s debounce
+    for i in range(30):
+        out += e.evaluate_frame(_cm(0 if i == 0 else 48, 20), 4.0 + i * 0.1)
+    assert out == []
+
+
+def test_default_crimestat_raised_then_high():
+    def cs(n, game="GAME_STATE_IN_GAME"):
+        f = _cm(game=game)
+        if n is not None:
+            f["actor"]["state"]["crime_stat"] = n
+        return f
+    ids = ("crimestat_raised", "crimestat_high")
+    assert feed(_default_engine(*ids), [cs(n) for n in (0, 1, 2, 3, 4, 2, 0, 3)]) == [
+        (0.1, "crimestat_raised"), (0.3, "crimestat_high"), (0.7, "crimestat_high")]   # 0 -> 3: critical alone
+    a = _default_engine(*ids)
+    a.evaluate_frame(cs(0), 0)
+    al = a.evaluate_frame(cs(1), 0.1)[0]
+    assert (al["text"], al["severity"]) == ("CrimeStat 1", "warn")
+    # field absent (older schema), no game frame, or a CrimeStat you already had when the game loaded
+    assert feed(_default_engine(*ids), [cs(None), cs(None)]) == []
+    assert feed(_default_engine(*ids), [cs(0, game=None), cs(3, game=None)]) == []
+    assert feed(_default_engine(*ids), [cs(0, "GAME_STATE_LOADING"), cs(3, "GAME_STATE_LOADING"), cs(3), cs(3)]) == []
+
+
+def test_default_server_debug_rules():
+    ids = ("server_fps_low", "ping_high", "packet_loss")
+
+    def dbg(sfps=30.0, ping=40.0, loss=0.0, game="GAME_STATE_IN_GAME"):
+        return _cm(game=game, debug={"fps": 60.0, "network": {"ping_ms": ping, "packet_loss_percent": loss},
+                                     "server": {"fps": sfps, "hitch_count": 0}})
+    got = feed(_default_engine(*ids), [dbg(), dbg(sfps=8.0), dbg(sfps=12.0), dbg(sfps=16.0), dbg(sfps=9.0)])
+    assert got == [(0.1, "server_fps_low"), (0.4, "server_fps_low")]       # re-arms above 15
+    got = feed(_default_engine(*ids), [dbg(), dbg(ping=250.0, loss=3.0), dbg(ping=180.0, loss=1.5),
+                                       dbg(ping=140.0, loss=0.5), dbg(ping=210.0, loss=2.0)])
+    assert got == [(0.1, "ping_high"), (0.1, "packet_loss"), (0.4, "ping_high"), (0.4, "packet_loss")]
+    # 0 server fps = not reported; no debug block (cvar off); not in game: all silent
+    assert feed(_default_engine(*ids), [dbg(), dbg(sfps=0.0), dbg(sfps=0.0)]) == []
+    assert feed(_default_engine(*ids), [_cm(), _cm(), _cm(game=None)]) == []
+    assert feed(_default_engine(*ids), [dbg(game="GAME_STATE_LOADING"), dbg(2.0, 900.0, 50.0, "GAME_STATE_LOADING")]) == []
+    # the 5 s debounce: a short spike stays silent
+    rules = [r for r in A.load_defaults()["rules"] if r["id"] in ids]
+    e = A.AlertEngine(A.merge({"settings": {"max_eval_hz": 1000}, "rules": rules}, None))
+    out = []
+    for i, p in enumerate([40.0] * 20 + [400.0] * 40 + [40.0] * 5 + [400.0] * 60):
+        out += [(round(i * 0.1, 1), a["rule"]) for a in e.evaluate_frame(dbg(ping=p), i * 0.1)]
+    assert out == [(11.5, "ping_high")]
+
+
+def test_default_quantum_low_at_twenty_percent():
+    cfg, _ = A.load_config(None)
+    q = next(r for r in cfg["rules"] if r["id"] == "quantum_low")
+    assert (q["value"], q["rearm"]) == (0.2, 0.25)
+
+
 @pytest.mark.parametrize("bad,needle", [
     ({"op": "=<"}, "op"),
     ({"rearm": 0.1}, "hysteresis"),
@@ -710,3 +841,46 @@ def test_corpse_burst_is_not_your_death_and_telemetry_death_events_are():
     assert [a["rule"] for a in died] == ["you_died"] and died[0]["severity"] == "critical"
     down = e.evaluate_event({"type": "GAME_EVENT_TYPE_ACTOR_DOWNED", "t": 300.0}, 300.0)
     assert [a["rule"] for a in down] == ["you_down"]
+
+
+def test_food_drink_and_health_tiers():
+    eng = A.AlertEngine(A.load_config(None)[0])
+
+    def frame(health, hunger, thirst, mx=100.0):
+        return {"actor": {"vitals": {"health": {"current": health, "max": 100.0},
+                                     "hunger": {"current": hunger, "max": mx}, "thirst": {"current": thirst, "max": mx}}}}
+
+    def run(f, t0):
+        out = []
+        for i in range(60):                                  # past settle + debounce
+            out += [a["rule"] for a in eng.evaluate_frame(f, t0 + i * 0.5)]
+        return out
+
+    assert run(frame(100.0, 80.0, 80.0), 0) == []
+    assert run(frame(100.0, 24.0, 80.0), 30) == ["hunger_low"]
+    assert run(frame(100.0, 24.0, 9.0), 60) == ["thirst_critical"]      # critical supersedes the warn tier
+    assert run(frame(48.0, 24.0, 9.0), 90) == ["health_half"]
+    assert run(frame(0.0, 0.0, 0.0), 120) == []                           # dead: no food or drink callout
+    eng2 = A.AlertEngine(A.load_config(None)[0])
+    eng, keep = eng2, eng
+    assert run(frame(100.0, 0.0, 0.0, mx=0.0), 0) == []                   # gauges not sent (max 0): no value
+
+
+def test_active_now_lists_conditions_that_still_hold():
+    eng = A.AlertEngine(A.load_config(None)[0])
+
+    def frame(health):
+        return {"actor": {"vitals": {"health": {"current": health, "max": 100.0}}}}
+
+    for i in range(10):
+        eng.evaluate_frame(frame(100.0), i * 0.5)
+    assert eng.active_now == set()
+    fired = []
+    for i in range(10, 16):
+        fired += [a["rule"] for a in eng.evaluate_frame(frame(20.0), i * 0.5)]
+    assert fired == ["health_low"] and {"health_low", "health_half"} <= eng.active_now   # still low: keep showing
+    eng.evaluate_frame(frame(90.0), 9.0)
+    assert eng.active_now == set()                                                    # recovered: drop the banner
+    eng.evaluate_frame(frame(20.0), 9.5)
+    eng.evaluate_frame(None, 10.0)
+    assert eng.active_now == set()                                                    # no frame: nothing holds

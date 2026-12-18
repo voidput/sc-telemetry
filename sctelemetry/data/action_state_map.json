@@ -1,5 +1,5 @@
 {
- "$comment": "Maps triggerable action names to the telemetry field that reflects their state. Paths are dotted into the proto3-JSON frame (snake_case). kind: bool | enum | availability | annunciator | value; invert flips bool meaning. Shared source of truth for the dashboard Controls panel and any other client. verified=true means the field was observed changing in real recordings. The action-to-field link itself was only confirmed live for v_lights (2026-11-21); the rest are inferred from names.",
+ "$comment": "Maps triggerable action names to the telemetry field that reflects their state. Paths are dotted into the proto3-JSON frame (snake_case). kind: bool | enum | availability | annunciator | value | any_bool; caution / caution_unless mark the state the player normally does not want; invert flips bool meaning. Shared source of truth for the dashboard Controls panel and any other client. verified=true means the field was observed changing in real recordings. The action-to-field link itself was only confirmed live for v_lights (2026-11-21); the rest are inferred from names.",
  "version": 1,
  "groups": [
   {
@@ -32,6 +32,11 @@
     "DEPLOYED",
     "DEPLOYING"
    ],
+   "caution": "on",
+   "caution_unless": {
+    "path": "vehicle.state.flight.state.is_landed",
+    "equals": true
+   },
    "actions": {
     "v_toggle_landing_system": "toggle",
     "v_deploy_landing_system": "on",
@@ -87,6 +92,7 @@
    "id": "gsafe",
    "path": "vehicle.state.flight.settings.ifcs_g_safe",
    "kind": "availability",
+   "caution": "off",
    "actions": {
     "v_ifcs_toggle_gforce_safety": "toggle",
     "v_ifcs_gsafe_on": "on",
@@ -112,7 +118,7 @@
     "v_ifcs_proximity_assist_on": "on",
     "v_ifcs_proximity_assist_off": "off"
    },
-   "verified": true
+   "verified": false
   },
   {
    "id": "decoupled",
@@ -129,6 +135,72 @@
     "v_ifcs_vector_decoupling_off": "off"
    },
    "verified": true
+  },
+  {
+   "id": "speed_limiter",
+   "path": "vehicle.state.flight.settings.ifcs_speed_limiter",
+   "kind": "availability",
+   "actions": {
+    "v_ifcs_speed_limiter_toggle": "toggle",
+    "v_ifcs_speed_limiter_on": "on",
+    "v_ifcs_speed_limiter_off": "off"
+   },
+   "verified": false
+  },
+  {
+   "id": "gravity_comp",
+   "path": "vehicle.state.flight.settings.ifcs_gravity_compensation",
+   "kind": "availability",
+   "actions": {
+    "v_ifcs_gravity_compensation_toggle": "toggle",
+    "v_ifcs_gravity_compensation_on": "on",
+    "v_ifcs_gravity_compensation_off": "off"
+   },
+   "verified": false
+  },
+  {
+   "id": "stability",
+   "path": "vehicle.state.flight.settings.ifcs_stability",
+   "kind": "availability",
+   "actions": {
+    "v_ifcs_stability_toggle": "toggle",
+    "v_ifcs_stability_on": "on",
+    "v_ifcs_stability_off": "off"
+   },
+   "verified": false
+  },
+  {
+   "id": "ifcs_core",
+   "path": "vehicle.state.flight.settings.ifcs_core",
+   "kind": "availability",
+   "actions": {
+    "v_ifcs_core_toggle": "toggle",
+    "v_ifcs_core_on": "on",
+    "v_ifcs_core_off": "off"
+   },
+   "verified": false
+  },
+  {
+   "id": "wind_comp",
+   "path": "vehicle.state.flight.settings.ifcs_wind_compensation",
+   "kind": "availability",
+   "actions": {
+    "v_ifcs_wind_compensation_toggle": "toggle",
+    "v_ifcs_wind_compensation_on": "on",
+    "v_ifcs_wind_compensation_off": "off"
+   },
+   "verified": false
+  },
+  {
+   "id": "command",
+   "path": "vehicle.state.flight.settings.ifcs_command_behaviour",
+   "kind": "availability",
+   "actions": {
+    "v_ifcs_command_toggle": "toggle",
+    "v_ifcs_command_on": "on",
+    "v_ifcs_command_off": "off"
+   },
+   "verified": false
   },
   {
    "id": "master",
@@ -163,6 +235,7 @@
     "OFF",
     "ON"
    ],
+   "caution": "off",
    "actions": {
     "v_power_toggle": "toggle",
     "v_power_set_on": "on",
@@ -178,6 +251,7 @@
     "OFF",
     "ON"
    ],
+   "caution": "off",
    "actions": {
     "v_power_toggle_shields": "toggle",
     "v_power_set_shields_on": "on",
@@ -193,12 +267,13 @@
     "OFF",
     "ON"
    ],
+   "caution": "off",
    "actions": {
     "v_power_toggle_thrusters": "toggle",
     "v_power_set_thrusters_on": "on",
     "v_power_set_thrusters_off": "off"
    },
-   "verified": false
+   "verified": true
   },
   {
    "id": "power_weapons",
@@ -208,12 +283,13 @@
     "OFF",
     "ON"
    ],
+   "caution": "off",
    "actions": {
     "v_power_toggle_weapons": "toggle",
     "v_power_set_weapons_on": "on",
     "v_power_set_weapons_off": "off"
    },
-   "verified": false
+   "verified": true
   },
   {
    "id": "light_amp",
@@ -229,7 +305,8 @@
     "v_light_amplification_on": "on",
     "v_light_amplification_off": "off"
    },
-   "verified": false
+   "verified": true,
+   "note": "flight_light_amplification seen changing in a pilot seat (2026-11-21). The turret alt_path was never seen changing."
   },
   {
    "id": "adv_hud",
@@ -261,6 +338,7 @@
    "on": [
     "OPENED"
    ],
+   "caution": "on",
    "actions": {
     "v_toggle_all_doors": "toggle",
     "v_open_all_doors": "on",
@@ -268,7 +346,7 @@
    },
    "absent_label": "N/A",
    "verified": false,
-   "known_issue": "PTU 5.0: remote trigger returns FAILED on RSI Perseus although the keyboard binding works; doors telemetry absent. See docs/telemetry/triggerable-actions.md#known-issues"
+   "known_issue": "PTU 5.0: remote trigger returns FAILED on RSI Perseus although the keyboard binding works. From CL 13461600 (PTU 5.0.205) the doors field is present but stayed at OPENED / UNLOCKED in every frame, even in flight, so it is not proven to track the doors. Older builds have no doors field (N/A). See docs/telemetry/triggerable-actions.md#known-issues"
   },
   {
    "id": "door_locks",
@@ -282,6 +360,7 @@
    "on": [
     "LOCKED"
    ],
+   "caution": "off",
    "actions": {
     "v_toggle_all_doorlocks": "toggle",
     "v_lock_all_doors": "on",
@@ -289,7 +368,7 @@
    },
    "absent_label": "N/A",
    "verified": false,
-   "known_issue": "PTU 5.0: remote trigger returns FAILED on RSI Perseus although the keyboard binding works; doors telemetry absent. See docs/telemetry/triggerable-actions.md#known-issues"
+   "known_issue": "PTU 5.0: remote trigger returns FAILED on RSI Perseus although the keyboard binding works. From CL 13461600 (PTU 5.0.205) the doors field is present but stayed at OPENED / UNLOCKED in every frame, even in flight, so it is not proven to track the doors. Older builds have no doors field (N/A). See docs/telemetry/triggerable-actions.md#known-issues"
   },
   {
    "id": "gmeter",
@@ -320,6 +399,155 @@
    "verified": false
   },
   {
+   "id": "gimbals",
+   "path": "weapons.settings.gimbals_locked",
+   "kind": "bool",
+   "labels": [
+    "FREE",
+    "LOCKED"
+   ],
+   "actions": {
+    "v_weapon_gimbals_state_toggle": "toggle",
+    "v_weapon_gimbals_state_set_locked": "on",
+    "v_weapon_gimbals_state_set_unlocked": "off"
+   },
+   "verified": true,
+   "note": "Field seen changing in the vehicle (2026-12-18, PTU 5.0.205, RSI Perseus). The action-to-field link is inferred from the names."
+  },
+  {
+   "id": "magnified_ui",
+   "path": "weapons.settings.magnified_ui",
+   "kind": "bool",
+   "labels": [
+    "OFF",
+    "ON"
+   ],
+   "actions": {
+    "v_weapon_ui_scale_toggle": "toggle",
+    "v_weapon_ui_scale_on": "on",
+    "v_weapon_ui_scale_off": "off"
+   },
+   "verified": false
+  },
+  {
+   "id": "stagger",
+   "path": "weapons.settings.staggered_fire",
+   "kind": "bool",
+   "labels": [
+    "OFF",
+    "ON"
+   ],
+   "actions": {
+    "v_weapon_staggered_fire_toggle": "toggle",
+    "v_weapon_staggered_fire_on": "on",
+    "v_weapon_staggered_fire_off": "off"
+   },
+   "verified": false
+  },
+  {
+   "id": "pip_fade",
+   "path": "weapons.settings.use_fading_pips",
+   "kind": "bool",
+   "labels": [
+    "OFF",
+    "ON"
+   ],
+   "actions": {
+    "v_weapon_pip_fade_toggle": "toggle",
+    "v_weapon_pip_fade_on": "on",
+    "v_weapon_pip_fade_off": "off"
+   },
+   "verified": false
+  },
+  {
+   "id": "prec_lines",
+   "path": "weapons.settings.precision_lines",
+   "kind": "bool",
+   "labels": [
+    "OFF",
+    "ON"
+   ],
+   "actions": {
+    "v_weapon_pip_prec_line_toggle": "toggle",
+    "v_weapon_pip_prec_line_on": "on",
+    "v_weapon_pip_prec_line_off": "off"
+   },
+   "verified": false
+  },
+  {
+   "id": "pip_lag",
+   "path": "weapons.settings.use_lag_pips",
+   "kind": "bool",
+   "labels": [
+    "LEAD",
+    "LAG"
+   ],
+   "actions": {
+    "v_weapon_pip_toggle_lead_lag": "toggle",
+    "v_weapon_pip_set_lag": "on",
+    "v_weapon_pip_set_lead": "off"
+   },
+   "verified": true
+  },
+  {
+   "id": "pip_single",
+   "path": "weapons.settings.use_single_pips",
+   "kind": "bool",
+   "labels": [
+    "GROUP",
+    "SINGLE"
+   ],
+   "actions": {
+    "v_weapon_pip_combination_type_toggle": "toggle",
+    "v_weapon_pip_combination_type_set_single": "on",
+    "v_weapon_pip_combination_type_set_combined_weapon_group": "off"
+   },
+   "verified": false,
+   "note": "Assumes 'combination type single' is use_single_pips; inferred from the names."
+  },
+  {
+   "id": "operator",
+   "path": "actor.state.operator_mode",
+   "kind": "enum",
+   "prefix": "ACTOR_OPERATOR_MODE_",
+   "labels": {
+    "INACTIVE": "NONE",
+    "FLIGHT": "FLIGHT",
+    "COMBAT": "GUNS",
+    "TURRET": "TURRET",
+    "MISSILE": "MISSILE",
+    "SCANNING": "SCAN",
+    "MINING": "MINING",
+    "QUANTUM_NAVIGATION": "QUANTUM",
+    "REFUEL": "REFUEL",
+    "SALVAGE": "SALVAGE"
+   },
+   "actions": {
+    "v_operator_mode_cycle_forward": "cycle",
+    "v_operator_mode_cycle_back": "cycle",
+    "v_set_flight_mode": {
+     "active_when": "FLIGHT"
+    },
+    "v_set_mining_mode": {
+     "active_when": "MINING"
+    },
+    "v_set_salvage_mode": {
+     "active_when": "SALVAGE"
+    },
+    "v_set_refuel_mode": {
+     "active_when": "REFUEL"
+    },
+    "v_set_scan_mode": {
+     "active_when": "SCANNING"
+    },
+    "v_set_quantum_mode": {
+     "active_when": "QUANTUM_NAVIGATION"
+    }
+   },
+   "verified": true,
+   "note": "actor.state.operator_mode exists from PTU 5.0 (CL 13273298); older builds show N/A. Seen live as COMBAT, SCANNING and QUANTUM_NAVIGATION. v_set_guns_mode stays on operator_guns, which also works on builds without this field."
+  },
+  {
    "id": "operator_guns",
    "path": "weapons.weapons[*].ready_to_fire",
    "kind": "any_bool",
@@ -333,7 +561,7 @@
     }
    },
    "verified": true,
-   "note": "Only guns vs not guns can be inferred (any vehicle gun ready_to_fire). Other operator modes are indistinguishable; status OK is returned even for modes the ship lacks (Prospector salvage/refuel). Only the Guns Mode button shows this state; other operator-mode buttons show capability gating only (showing 'GUNS' on them read as their own state)."
+   "note": "Guns vs not guns from any vehicle gun's ready_to_fire, so it also works on builds without actor.state.operator_mode. The other modes read the `operator` group. Status OK is returned even for modes the ship lacks (Prospector salvage/refuel, Perseus mining), so those buttons are gated by game-data capabilities."
   }
  ],
  "stateless": [
@@ -351,11 +579,16 @@
   "v_lock_all_ports",
   "v_unlock_all_ports",
   "v_toggle_all_portlocks",
-  "v_operator_mode_cycle_back",
-  "v_operator_mode_cycle_forward",
   "v_enter_remote_turret_1",
   "v_enter_remote_turret_2",
   "v_enter_remote_turret_3",
+  "foip_*",
+  "hmd_*",
+  "tractor_beam_vehicle_*",
+  "v_salvage_*",
+  "v_mining_*",
+  "v_toggle_mining_laser_type",
+  "v_jettison_volatile_cargo",
   "emote_*"
  ],
  "semantics": {

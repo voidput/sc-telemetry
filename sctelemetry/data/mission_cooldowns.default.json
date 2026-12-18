@@ -1,0 +1,7 @@
+{
+  "_note": "Minutes from a contract's end until it is back on the board. cooldown_min: earliest (shortest gap seen in play). latest_min: worst case (personal cooldown plus contract respawn). Override or add contracts in .tmp/mission-cooldowns.json, same shape.",
+  "contracts": {
+    "GillysPilotSchool_Mission06": {"cooldown_min": 6, "latest_min": 17},
+    "GillysPilotSchool_Mission07": {"cooldown_min": 61, "latest_min": 72}
+  }
+}

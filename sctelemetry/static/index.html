@@ -571,6 +571,7 @@ details.ctl-group>summary .micro{color:var(--color-text-base)}
             <dt>Login queue</dt><dd id="sQueue">—</dd>
             <dt>Backend hub</dt><dd id="sHub">—</dd>
             <dt>Disconnects</dt><dd id="sDc">—</dd>
+            <dt>Load times</dt><dd id="sLoad">—</dd>
             <dt>Server</dt><dd><button class="reveal" id="sServer" type="button" aria-pressed="false" title="Click to reveal the server address">Reveal</button></dd>
             <dt>Session id</dt><dd><button class="reveal" id="sSession" type="button" aria-pressed="false" title="Click to reveal the session ids">Reveal</button></dd>
             <dt>Log started</dt><dd id="sLogStart">—</dd>
@@ -1643,7 +1644,7 @@ for (const g of CTL_GROUPS) for (const c of g.cats) CAT_GROUP[c] = g.id;
 // multi-category groups are titled from the categories actually present (danger-moved ones excluded)
 const CAT_TITLE = { spaceship_quantum: "Quantum", spaceship_docking: "Docking", spaceship_target_hailing: "Comms", spaceship_radar: "Radar" };
 const DANGEROUS_FALLBACK = ["v_self_destruct", "v_eject", "v_emergency_exit", "v_power_set_off", "v_power_toggle",
-  "v_power_set_thrusters_off", "v_power_toggle_thrusters", "v_toggle_qdrive_engagement"];
+  "v_power_set_thrusters_off", "v_power_toggle_thrusters", "v_toggle_qdrive_engagement", "v_jettison_volatile_cargo"];
 const CLICK_GUARD_MS = 600, FLASH_MS = 1500, ARM_MS = 3000, HOLD_MIN = 100, HOLD_MAX = 5000, TAP_MS = 200;
 const CTL = { actions: [], dangerous: new Set(DANGEROUS_FALLBACK), source: "", error: null, loaded: false,
   fetchCtl: null, timer: 0, btns: {}, sig: "", reason: undefined, noVeh: undefined, armed: null, infoFor: null };
@@ -2308,9 +2309,16 @@ function renderSession(ss) {
   hd.classList.toggle("warn", ss.hub === "down");
   const dd = $("sDc"), n = isNum(ss.disconnects) ? ss.disconnects : 0, dropped = ss.last_disconnect_expected === false;
   const up = isNum(ss.last_disconnect_uptime_s) ? fmtDur(ss.last_disconnect_uptime_s * 1000) : null;
-  T(dd, n ? n + " · " + (dropped ? "last dropped" : "last: quit") : "none",
-    ss.last_disconnect_reason ? "Last: " + ss.last_disconnect_reason + (up ? " after " + up : "") : "");
+  // cause: the game's raw code, shown as is (the Stats page lists codes with the game's reason, no meanings)
+  const cause = isNum(ss.last_disconnect_cause) ? "code " + ss.last_disconnect_cause : null;
+  T(dd, n ? n + " · " + (dropped ? "last dropped" : "last: quit") + (cause ? " · " + cause : "") : "none",
+    ss.last_disconnect_reason ? "Last: " + ss.last_disconnect_reason + (cause ? " (" + cause + ")" : "") + (up ? " after " + up : "") : "");
   dd.classList.toggle("warn", dropped);
+  // last loading screen and last login handshake, seconds from Game.log
+  const secs = v => isNum(v) ? (v < 10 ? v.toFixed(1) : Math.round(v)) + " s" : null;
+  const loads = [secs(ss.last_load_s) && "last load " + secs(ss.last_load_s), secs(ss.login_s) && "login " + secs(ss.login_s)].filter(Boolean);
+  T($("sLoad"), loads.length ? loads.join(" · ") : null,
+    "Last loading screen and last login, as Game.log timed them");
   const key = sessKey(ss), want = (revealed.sServer && ss.has_server_address) || (revealed.sSession && ss.has_session_ids);
   if (want && key !== privKey) { priv = null; loadPrivate(key); }
   const p = privKey === key ? priv : null;

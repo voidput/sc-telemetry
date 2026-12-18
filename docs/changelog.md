@@ -1,10 +1,46 @@
 ---
 title: Changelog
 tags: [docs]
-updated: 2026-11-25
+updated: 2026-12-18
 ---
 
 # Changelog
+
+## 2026-12-18
+- Alerts: `radiation` fires at a rate of 0.3 or more (was any value above 0), new `radiation_critical` at 0.7; new `body_cold` / `body_cold_critical` (35.0 / 34.0 °C) and `body_hot` / `body_hot_critical` (39.0 / 40.0 °C); `quantum_low` at 20 % (was 15 %). The numbers follow the colour bands of the game's own Stream Deck plugin.
+- Action-state map: new `operator` group on `actor.state.operator_mode` (PTU 5.0+). The flight, mining, salvage, refuel, scan and quantum mode buttons are lit when their mode is current, and the operator-mode cycle buttons show the mode. Builds without the field show `N/A` on them.
+- Action-state map: weapon settings now show their state on the buttons (`weapons.settings.*`): gimbal lock, staggered fire, fading pips, precision lines, lead / lag pips, single / grouped pips. All unverified until seen changing in a recording.
+- Action-state map: groups can carry `caution: "on" | "off"`, the state that deserves attention (doors open, locks unlocked, power systems off, G-safe off). Deck keys draw it in amber.
+- Controls: `v_jettison_volatile_cargo` joins the `dangerous` list (two-step confirm, `"confirm": true` on `POST /api/trigger`).
+- New `GET /api/control-states`: every mapped action already resolved against the current frame and ship capabilities (`text`, `tone`, `on`, `lit`, `caution`, `verified`, `available`, `reason`). Same answers as the deck plugin's own resolver (cross-checked). Not in the snapshot: the list is several times its size.
+- Action-state map: `caution_unless: {path, equals}`. Gear down is a caution only while the ship is not landed.
+- New `snapshot.context` and `GET /api/context`: debounced game context (`offline`, `loading`, `menu`, `onfoot`, `eva`, `pilot`, `gunner`, `crew`, with ship, vehicle type and master mode). Holds the crew role through the short gap after taking a seat.
+- New `snapshot.sentinels`: paths whose value is the game's "absent" marker (radar altitude in space). Frames are unchanged.
+- `ETag` / `If-None-Match` on `GET /api/actions` and `GET /api/action-states`.
+- Fixed: the backend hub state was never read on 5.0 builds (the log line is now `<CHubClient> connected`), so `session.hub` stayed empty and the hub alerts could not fire.
+- Session: `last_disconnect_cause`, `last_load_s`, `login_s`; the 5.0 login queue line is read; the loading token `pu` shows as "Persistent Universe". The session tile shows them.
+- `/api/missions`: `tracked` is `true`, `false` or `null` (the game reports a tracked contract without saying which); new top-level `tracked_contract`; a matched contract's deadline becomes the mission's expiry; the shard fallback reads `game.debug` (it read a field the game does not send); server health also weighs ping, packet loss and server frame time when the game sends them.
+- `--codex`: mission rows gain `details` from the StarOrg Codex export (personal cooldown, board respawn, CrimeStat range, minimum standing, reputation paid, once-only, systems). The export also supplies contract timers for contracts that have none (no game-contracts dataset for the installed build).
+- Alerts: new `crimestat_raised` / `crimestat_high`, `decoys_empty` / `noise_empty`, `server_fps_low`, `ping_high`, `packet_loss` (all unverified until seen in play).
+- Action-state map: verified flags follow the recordings (gimbals, thruster and weapon power, lag pips, light amplification now verified; proximity assist not); new groups for the IFCS settings with actions and for the magnified weapon UI; door state noted as present but static on the Perseus.
+- Docs: `api-spec.md` brought up to build 5.0.205 (passphrase authentication, 191 actions in 17 categories, operator mode, location, debug block, settings). `api-reference.md` regenerated; the generator no longer writes "not seen" for fields inside lists and masks more personal values (contract text, ship name, timestamps).
+
+## 2026-12-08
+- Cooldown `due` was too early where the game-contracts dataset replaced the packaged timers. A packaged `cooldown_min` (shortest gap seen in play) now raises the dataset's earliest time, and `.tmp/mission-cooldowns.json` overrides only the two bounds, so time limit, title and abandon timers stay.
+- Session wallet (`session.wallet.net`/`income`/`spent`) stayed `null` after a new server connection until the bridge was restarted. Fixed.
+
+## 2026-12-06
+- Game closed from inside a server (the log stops with no leave line): `/api/missions` now clears `server.shard`/`since`, `active` and `arena` once no `StarCitizen.exe` process is left (Linux: `/proc`; elsewhere after 5 min of log silence, as before), and closes the visit in `stats.db` at the last log line with reason `game closed`. `session.running` follows the process, or a live frame, instead of the log age alone.
+- The bridge follows the game channel by itself (`paths.newer_channel`, `run_channel_watch` in `sctelemetry/server.py`): when no channel is named (`--channel`, `$SCTELEMETRY_CHANNEL`, `--game-log`) and another channel's `Game.log` is being written while the followed one has been silent for 20 s, it saves its mission state and exits with code 75; the service unit (`Restart=on-failure`) starts it again on the new channel. Takes about 30 s after the other channel starts logging. Without a supervisor the process just ends. Tests: `tests/test_paths.py`.
+- `GET /api/missions` (`sctelemetry/missions.py`): active contracts with objective and progress, cooldowns per contract (configured or observed from your history), the current shard with visit history ("been here before"), a server-health level from failed inventory requests / dropped connections / hub link, blueprint toasts, and earnings per run, session and day from wallet jumps. Game.log is enough; a live stream adds the tracked contract and payouts. History in `.tmp/missions/<channel>/`, importable from `logbackups/` (`uv run python -m sctelemetry.missions import`). Docs: [telemetry/api-spec.md](telemetry/api-spec.md) §8.8. Tests: `tests/test_missions.py`.
+- Missions page at `/missions` (`sctelemetry/static/missions.html`): active contracts, cooldown countdowns, game-session money and counters, server health, session log, mission log, blueprints. `/api/missions` gains `session` (this game launch: play time, wallet income / spent / net as deltas, counters, event feed).
+- Cooldowns for every contract from sc-gamedata's `game-contracts.json` when one for the installed build is present (`basis: "gamedata"`, separate abandon timer, `active[].expires`). `/api/actions` no longer errors on a build whose schema has no action RPCs (LIVE 4.10). A pause in wallet samples no longer loses a payout.
+- Alerts: `health_half` (warn at 50), `hunger_low` / `hunger_critical`, `thirst_low` / `thirst_critical` (25 % and 10 %).
+- Stats database (SQLite, local) with `/api/stats` and a `/stats` page: time per region and shard, how connections ended, disconnect codes, days, contracts, time per ship. Backfilled from old logs by `python -m sctelemetry.missions import`.
+- `/api/missions`: `session` is now one server connection (`game_start` keeps the launch time); `arena` block for Arena Commander matches; `mode`, `vitals` (with hunger and thirst), flight instruments in `ship`, `/api/missions/ship` for fast polling; open contracts are dropped when you leave the PU; `--show-balance` (opt-in) adds the wallet balance.
+- `/api/missions` `ship`: cockpit warning lights (shields, hit, power, ...) live on every build, hull / shield level where the stream has them (5.0), and static armour / shield figures of the stock ship from `game-ships.json`. Your own ship being disabled or destroyed goes into the session log (`ships_lost`, `ships_disabled`).
+- `--codex` (opt-in, `sctelemetry/codex.py`): `/api/missions` rows gain the blueprints a contract can reward with owned / missing, from your local StarOrg Codex command-line tool (read-only, no network).
+- `--grpc` has no fixed default any more: the bridge takes the telemetry address from the game's own Game.log line (LIVE 4.10.201 serves the stream on a port of its choosing), falling back to `127.0.0.1:50051`.
 
 ## 2026-11-25
 - Opt-in game-data download (`--gamedata-fetch` / `$SCTELEMETRY_GAMEDATA_FETCH=1`, off by default; `sctelemetry/gamedata_hub.py`): reads the installed build from `<channel>/build_manifest.id` and fetches exactly that build's `game-ships` / `game-salvage` / `game-keybinds` JSON from the public voidput/sc-gamedata-dumps hub into `.tmp/gamedata/<channel>/`. Checks `_build`, `_schema`, and `build.json` size / sha256 when present; atomic writes; never another build. `--gamedata` disables it. Manual: `uv run python -m sctelemetry.gamedata_hub`. Report in `/api/ship` `gamedata.fetch`. Docs: [install.md](install.md), [telemetry/api-spec.md](telemetry/api-spec.md) §8.5.

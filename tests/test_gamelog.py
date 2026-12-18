@@ -352,3 +352,125 @@ def test_disconnects_expected_dropped_frontend_and_dedup():
                                    (3725.5, "1h 02m")])
 def test_fmt_secs(s, out):
     assert gl.fmt_secs(s) == out
+
+
+# ---- 5.0 hub / login lines, PU loading token, timings ------------------------------------
+
+HUB50_UP = T0 + "[Notice] <CHubClient> connected - status[0] [Team_GameServices][Login]"
+HUB50_DOWN = "<2026-01-01T10:00:30.000Z> [Notice] <CHubClient> disconnected - status[-7] [Team_GameServices][Login]"
+LEGACY_Q = T0 + "[Notice] <CHubClient> [LegacyLoginQueue] {{{state}}} LoginQueue[{pos}] [Team_GameServices][Login]"
+LOGIN_OK = (T0 + "[Notice] <CLoginSession> [CompleteAuthentication] {success} Fully authenticated : "
+            "handle[SomeHandle] hub[1] in 3.25s [Team_GameServices][Login]")
+
+
+def test_parse_chubclient_hub():
+    assert gl.parse_line(HUB50_UP) == {"kind": "hub", "ts": "2026-01-01T10:00:00.000Z", "state": "connected", "code": 0}
+    assert gl.parse_line(HUB50_DOWN)["state"] == "disconnected"
+    # other CHubClient lines are not hub state
+    assert gl.parse_line(T0 + "[Notice] <CHubClient> [HubAuth] Authentication {success} : name[X] [Login]") is None
+    st = gl.SessionState()
+    assert st.apply(gl.parse_line(HUB50_UP)) == [] and st.as_dict()["hub"] == "up" and st.as_dict()["hub_status"] == 0
+    assert [e["type"] for e in st.apply(gl.parse_line(HUB50_DOWN))] == ["SESSION_HUB_DOWN"]
+
+
+def test_pu_loading_token_is_named():
+    ev = gl.parse_line("<2026-01-01T10:01:00.000Z> Loading screen for pu : SC_Frontend closed after 12.5 seconds")
+    assert ev["system"] == "Persistent Universe" and ev["secs"] == 12.5
+    assert gl.system_name("PU") == "Persistent Universe" and gl.system_name("Nyx") == "Nyx"
+    st = gl.SessionState()
+    assert [e["detail"] for e in st.apply(ev)] == ["Persistent Universe"]
+    assert st.as_dict()["system"] == "Persistent Universe" and st.as_dict()["last_load_s"] == 12.5
+
+
+def test_load_time_kept_when_place_repeats():
+    st = gl.SessionState()
+    st.apply(gl.parse_line(LINES[6]))
+    assert st.as_dict()["last_load_s"] == 2.34
+    again = gl.parse_line("<2026-01-01T10:05:00.000Z> Loading screen for Frontend_Main : SC_Frontend closed after 5.5 seconds")
+    assert st.apply(again) == [] and st.as_dict()["last_load_s"] == 5.5
+
+
+def test_login_time_never_keeps_handle():
+    ev = gl.parse_line(LOGIN_OK)
+    assert ev == {"kind": "login", "ts": "2026-01-01T10:00:00.000Z", "secs": 3.25}
+    st = gl.SessionState()
+    assert st.apply(ev) == [] and st.as_dict()["login_s"] == 3.25
+    assert "SomeHandle" not in repr(st.as_dict())
+    assert gl.parse_line(LOGIN_OK.replace("{success}", "{failure}")) is None
+
+
+def test_legacy_login_queue():
+    st = gl.SessionState()
+    ready = gl.parse_line(LEGACY_Q.format(state="READY", pos=0))
+    assert ready == {"kind": "login_queue", "ts": "2026-01-01T10:00:00.000Z", "state": "READY", "position": 0}
+    assert st.apply(ready) == [] and st.as_dict()["queue_position"] is None  # through the queue: nothing shown
+    evs = st.apply(gl.parse_line(LEGACY_Q.format(state="WAITING", pos=12)))
+    evs += st.apply(gl.parse_line(LEGACY_Q.format(state="WAITING", pos=12)))  # same position: no new event
+    assert [e["detail"] for e in evs] == ["position 12"]
+    f = st.as_dict()
+    assert f["queue_name"] == "legacy" and f["queue_position"] == 12 and f["queue_eta_s"] is None
+    st.apply(ready)
+    assert st.as_dict()["queue_position"] is None and st.as_dict()["queue_name"] is None
+
+
+def test_disconnect_keeps_cause_code():
+    st = gl.SessionState()
+    st.apply(gl.parse_line(dc("Remote Disconnect - player inactive")))
+    assert st.as_dict()["last_disconnect_cause"] == 1
+
+
+# ---- own ship when telemetry has no entity id (CL 13461600: vehicle.state.name is a display name) --
+def _sig(body, sec=0):
+    return gl.parse_signal(f"<2026-01-01T10:00:{sec:02d}.000Z> [Notice] {body} [Team_X][QuantumTravel]")
+
+
+def _nav(ent, sec=0):
+    return _sig(f"<Local Route Guard - Server Rerouted> [ItemNavigation][CL][1] | NOT AUTH | {ent}|"
+                "CSCItemNavigation::PostInitialize::<lambda_1>::operator ()|FinalStop=0", sec)
+
+
+def _route(ent, sec=0, what="Selected"):
+    fn = "OnPlayerSelectedQuantumTarget" if what == "Selected" else "OnPlayerRequestFuelToQuantumTarget"
+    return _sig(f"<Player {what} Quantum Target - Local> [ItemNavigation][CL][1] | NOT AUTH | {ent}[{ent[-12:]}]|"
+                f"CSCItemNavigation::{fn}|Player has selected point LOC_test as their destination", sec)
+
+
+def _qt(ent, sec=0):
+    return _sig("<Quantum Drive Arrived - Arrived at Final Destination> [ItemNavigation][CL][1] | NOT AUTH | "
+                f"{ent}|CSCItemNavigation::OnQuantumDriveArrived|Quantum Drive has arrived", sec)
+
+
+def test_display_name_without_id_keeps_class_but_learns_no_entity():
+    st = gl.SignalsState()
+    st.set_telemetry_vehicle("Z99 RSI Perseus", "RSI_Perseus")  # new format: no entity id in the name
+    st.apply(_nav("RSI_Perseus_000000000031", 1))
+    p = st.public()
+    assert p["own_ship"] == {"class": "RSI_Perseus", "display": "RSI Perseus", "source": "telemetry"}
+    assert p["nearby_count"] == 1  # without a route line the own entity cannot be told apart
+
+
+@pytest.mark.parametrize("what", ["Selected", "Requested Fuel to"])
+def test_route_line_names_own_ship_when_class_matches(what):
+    assert _route("RSI_Perseus_000000000031", what=what)["kind"] == "own_route"
+    st = gl.SignalsState()
+    st.set_telemetry_vehicle("Z99 RSI Perseus", "RSI_Perseus")
+    st.apply(_nav("RSI_Perseus_000000000031", 1))
+    st.apply(_route("RSI_Perseus_000000000031", 2, what))
+    assert st.public()["nearby_count"] == 0  # dropped from nearby once the route line names it
+    st.apply(_nav("RSI_Perseus_000000000031", 3))
+    q = [e for e in st.apply(_qt("RSI_Perseus_000000000031[000000000031]", 4)) if e["type"] == "QT_ARRIVED"]
+    assert q[0]["self"] is True and st.public()["nearby_count"] == 0
+    assert st.public()["own_ship"]["source"] == "telemetry"
+
+
+def test_route_hint_before_telemetry_and_class_mismatch():
+    st = gl.SignalsState()
+    st.apply(_route("RSI_Perseus_000000000031", 0))  # full read of the log before the first frame
+    st.set_telemetry_vehicle("Z99 RSI Perseus", "RSI_Perseus")
+    st.apply(_nav("RSI_Perseus_000000000031", 1))
+    assert st.public()["nearby_count"] == 0
+    other = gl.SignalsState()
+    other.set_telemetry_vehicle("Z98 Aegis Gladius", "AEGS_Gladius")
+    other.apply(_route("RSI_Perseus_000000000032", 0))  # another class than the telemetry ship: ignored
+    other.apply(_nav("RSI_Perseus_000000000032", 1))
+    assert other.public()["nearby_count"] == 1 and other.public()["own_ship"]["class"] == "AEGS_Gladius"

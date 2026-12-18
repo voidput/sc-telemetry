@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SC Stats</title>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<style>
+:root{
+  --accent:#3b82f6; --bg:#020617; --card:#0f172a; --raise:#1e293b; --text:#f8fafc; --muted:#94a3b8;
+  --line:color-mix(in srgb,var(--text) 14%,transparent);
+  --ok:#22c55e; --warn:#eab308; --bad:#ef4444; --info:#60a5fa;
+  --mono:ui-monospace,"JetBrains Mono","Cascadia Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);
+  font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px 20px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:17px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+h1 a{color:var(--muted);text-decoration:none;font-weight:400;font-size:13px;margin-left:10px;text-transform:none;letter-spacing:0}
+h1 a:hover{color:var(--text)}
+.shard{font:600 20px var(--mono)}
+.sub{color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);
+  font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+.pill::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.ok,.nominal{color:var(--ok)} .degraded,.warn,.minor{color:var(--warn)} .major{color:var(--bad)}
+.ok{color:var(--ok)} .degraded,.warn{color:var(--warn)} .bad{color:var(--bad)} .unknown,.off{color:var(--muted)} .info{color:var(--info)}
+.spacer{flex:1}
+main{display:grid;gap:14px;padding:14px 20px 28px;grid-template-columns:repeat(12,minmax(0,1fr))}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+section h2{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+  display:flex;justify-content:space-between;gap:10px}
+section h2 span{font-weight:400;letter-spacing:0;text-transform:none}
+.c4{grid-column:span 4} .c5{grid-column:span 5} .c6{grid-column:span 6} .c7{grid-column:span 7} .c8{grid-column:span 8} .c12{grid-column:span 12}
+@media (max-width:1100px){.c4,.c5,.c6,.c7,.c8{grid-column:span 12}}
+.empty{color:var(--muted);padding:4px 0}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding:8px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0;padding-top:0}
+.title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.right{text-align:right;font-family:var(--mono);white-space:nowrap}
+.big{font:600 20px var(--mono)}
+.tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:4px;background:var(--raise);color:var(--muted);
+  font-size:11px;font-weight:600;vertical-align:1px}
+.tag.bp{color:var(--info)} .tag.trk{color:var(--ok)}
+.bar{grid-column:1/-1;height:4px;border-radius:2px;background:var(--raise);overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px 16px}
+.stat b{display:block;font:600 19px var(--mono)}
+.stat span{color:var(--muted);font-size:12px}
+.note{color:var(--muted);font-size:12px;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+td{padding:5px 8px 5px 0;border-top:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+tr:first-child td{border-top:0}
+td.t{width:88px;color:var(--muted);font-family:var(--mono)} td.n{width:110px;text-align:right;font-family:var(--mono)}
+td.s{width:110px;color:var(--muted)} td.r{width:86px}
+ul{margin:0;padding:0;list-style:none}
+li.reason{color:var(--warn);padding:2px 0}
+#banner{grid-column:1/-1;border-color:var(--warn);color:var(--warn)}
+
+table{table-layout:auto}
+th{text-align:left;color:var(--muted);font-weight:500;font-size:12px;padding:0 8px 6px 0;white-space:nowrap}
+th.n,td.n{text-align:right;width:auto;font-family:var(--mono)}
+td.hbar{width:28%;min-width:80px}
+.hb{height:8px;border-radius:4px;background:var(--raise);overflow:hidden}
+.hb i{display:block;height:100%;background:var(--accent)}
+button.ch{font:600 12px inherit;letter-spacing:.05em;text-transform:uppercase;padding:3px 12px;border-radius:999px;
+  border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
+button.ch[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+button.ch:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+</style>
+</head>
+<body>
+<header>
+  <h1>SC Stats <a href="/missions">missions</a> <a href="/">telemetry dashboard</a></h1>
+  <span id="chans" style="display:flex;gap:6px"></span>
+  <span class="sub" id="since"></span>
+  <span class="spacer"></span>
+  <span class="sub" id="updated"></span>
+</header>
+<main>
+  <section id="banner" hidden></section>
+  <section class="c12"><h2>Totals</h2><div class="stats" id="totals"></div>
+    <div class="note">Built from the game's own log files on this computer. Time in a ship is counted only while the bridge runs with the telemetry stream.</div></section>
+  <section class="c7"><h2>Regions <span>time in the PU</span></h2><div id="regions"></div></section>
+  <section class="c5"><h2>How connections ended</h2><div id="ends"></div>
+    <h2 style="margin-top:16px">Disconnect codes</h2><div id="codes"></div></section>
+  <section class="c6"><h2>Shards: most time</h2><div id="shards"></div></section>
+  <section class="c6"><h2>Shards: most drops per hour <span>at least 30 min on it</span></h2><div id="worst"></div></section>
+  <section class="c7"><h2>Shards replaced <span id="repl-sub"></span></h2><div id="repl"></div>
+    <div class="note">Each shard instance has its own id in the game log. When you come back to a shard number and the id differs, the shard was restarted or replaced since your last stay. Only seen for shards you returned to.</div></section>
+  <section class="c5"><h2>Game builds <span>server version</span></h2><div id="builds"></div></section>
+  <section class="c12"><h2>Places <span>last known location: where you last opened a station or outpost inventory</span></h2><div id="places"></div></section>
+  <section class="c5"><h2>Last days</h2><div id="days"></div></section>
+  <section class="c7"><h2>Contracts <span>most run</span></h2><div id="contracts"></div></section>
+  <section class="c7"><h2>Ships <span>most used</span></h2><div id="ships"></div>
+    <div class="note">Times piloted comes from the game log and covers your whole history. Time aboard is counted only while the bridge runs with the telemetry stream, so it starts on 6 Dec 2026.</div></section>
+  <section class="c5"><h2>Seats <span>time in each</span></h2><div id="seats"></div></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+const num = n => n === null || n === undefined ? "–" : Math.round(n).toLocaleString("en-US");
+function dur(s) {
+  if (s === null || s === undefined) return "–";
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+}
+const date = t => t ? new Date(t * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"}) : "–";
+const stamp = t => t ? new Date(t * 1000).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "–";
+const pct = v => v === null || v === undefined ? "–" : `${v}%`;
+function stat(value, label, cls) {
+  const s = el("div", "stat");
+  s.append(el("b", cls || "", value), el("span", "", label));
+  return s;
+}
+// cols: [header, cell(row) -> string | Node, "n" for right-aligned numbers]
+function table(node, rows, cols, empty) {
+  if (!Array.isArray(rows) || !rows.length) { node.replaceChildren(el("div", "empty", empty || "Nothing yet.")); return; }
+  const t = el("table"), head = el("tr");
+  cols.forEach(c => head.append(el("th", c[2] || "", c[0])));
+  t.append(head);
+  rows.forEach(r => {
+    const tr = el("tr");
+    cols.forEach(c => {
+      const v = c[1](r), td = el("td", c[2] || "");
+      v instanceof Node ? td.append(v) : td.textContent = v;
+      if (typeof v === "string") td.title = v;
+      tr.append(td);
+    });
+    t.append(tr);
+  });
+  node.replaceChildren(t);
+}
+function bar(frac) {
+  const b = el("div", "hb"), i = el("i");
+  i.style.width = `${Math.round(100 * Math.max(0, Math.min(1, frac)))}%`;
+  b.append(i);
+  return b;
+}
+const REASON = {menu: "back to menu", left: "left by choice", log_end: "game closed or crashed", arena: "went to Arena Commander",
+  "new connection": "joined another server", unknown: "unknown"};
+
+let chosen = new URLSearchParams(location.search).get("channel");
+function channels(d) {
+  const list = (d && Array.isArray(d.channels)) ? d.channels : [];
+  $("chans").replaceChildren(...list.map(c => {
+    const b = el("button", "ch", c + (c === d.current ? " (now)" : ""));
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(c === d.channel));
+    b.onclick = () => { chosen = c; history.replaceState(null, "", "?channel=" + c); poll(); };
+    return b;
+  }));
+}
+function render(d) {
+  channels(d);
+  const banner = $("banner");
+  if (!d || !d.available) {
+    banner.hidden = false;
+    banner.textContent = d ? "No stats database yet: the bridge is running without a game log." : "Cannot reach the bridge.";
+    return;
+  }
+  banner.hidden = true;
+  const t = d.totals;
+  $("since").textContent = t.first_seen ? `since ${date(t.first_seen)}` : "";
+  $("updated").textContent = `updated ${new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`;
+  $("totals").replaceChildren(
+    stat(dur(t.pu_s), "in the PU"), stat(dur(t.arena_s), `Arena Commander (${t.arena_matches})`),
+    stat(dur(t.menu_s), "menus and loading"), stat(num(t.launches), "game launches"),
+    stat(num(t.connections), "server connections"), stat(num(t.shards), "different shards"),
+    stat(dur(t.median_connection_s), "typical connection"), stat(dur(t.longest_connection_s), "longest connection"),
+    stat(num(t.disconnects), "unexpected drops", t.disconnects ? "warn" : ""),
+    stat(t.drops_per_10h === null ? "–" : String(t.drops_per_10h), "drops per 10 h"),
+    stat(num(t.runs), "contracts run"), stat(num(t.blueprints), "blueprints"));
+  const maxR = Math.max(1, ...d.regions.map(r => r.time_s));
+  table($("regions"), d.regions, [
+    ["Region", r => r.region || "unknown"], ["", r => bar(r.time_s / maxR), "hbar"], ["Time", r => dur(r.time_s), "n"],
+    ["Shards", r => num(r.shards), "n"], ["Drops", r => num(r.disconnects), "n"],
+    ["Per 10 h", r => r.drops_per_10h === null ? "–" : String(r.drops_per_10h), "n"],
+    ["Inventory fails", r => pct(r.inventory_fail_pct), "n"]]);
+  table($("ends"), d.session_ends, [
+    ["Reason", r => REASON[r.reason] || r.reason.replace(/^dropped /, "dropped, code ")], ["Times", r => num(r.n), "n"]]);
+  table($("codes"), d.disconnect_codes, [
+    ["Code", r => r.cause], ["Game's reason", r => r.reason || "–"], ["Times", r => num(r.n), "n"], ["Last", r => date(r.last), "n"]],
+    "No unexpected drops recorded.");
+  const shardCols = [
+    ["Shard", r => r.shard_short], ["Region", r => r.region || "–"], ["Time", r => dur(r.time_s), "n"],
+    ["Visits", r => num(r.visits), "n"], ["Drops", r => num(r.disconnects), "n"],
+    ["Inv. fails", r => pct(r.inventory_fail_pct), "n"], ["Done", r => num(r.missions_done), "n"], ["Last", r => date(r.last), "n"]];
+  table($("shards"), d.shards_most_time, shardCols);
+  table($("worst"), d.shards_worst, shardCols, "No shard with a drop and 30 minutes of play.");
+  const rp = d.replacements || {recent: []};
+  $("repl-sub").textContent = rp.returns_checked ? `${rp.replaced} of ${rp.returns_checked} returns found a new instance` : "";
+  const OLD = e => !e ? "–" : e.startsWith("dropped") ? "you were dropped" : e === "log_end" ? "game closed or crashed" : "you left";
+  table($("repl"), rp.recent, [
+    ["Shard", r => r.shard_short], ["Region", r => r.region || "–"], ["Old one last seen", r => stamp(r.last_seen_old), "n"],
+    ["New one first seen", r => stamp(r.first_seen_new), "n"], ["Gap", r => dur(r.first_seen_new - r.last_seen_old), "n"],
+    ["Your last stay ended", r => OLD(r.old_ended)]], "No replaced shard seen yet.");
+  table($("builds"), d.builds, [
+    ["Build", r => r.build], ["From", r => date(r.first), "n"], ["Time", r => dur(r.time_s), "n"], ["Shards", r => num(r.shards), "n"],
+    ["Drops", r => num(r.disconnects), "n"], ["Inv. fails", r => pct(r.inventory_fail_pct), "n"]]);
+  table($("places"), d.places, [
+    ["Place", r => r.place.replace(/_/g, " ")], ["Visits", r => num(r.visits), "n"],
+    ["Inventory requests", r => num(r.inventory_requests), "n"], ["Fails", r => pct(r.inventory_fail_pct), "n"],
+    ["Drops", r => num(r.disconnects), "n"], ["Last", r => date(r.last), "n"]]);
+  table($("days"), d.days, [
+    ["Day", r => r.day], ["In the PU", r => dur(r.play_s), "n"], ["Contracts", r => `${r.complete}/${r.runs}`, "n"],
+    ["aUEC measured", r => r.earned === null ? "–" : num(r.earned) + (r.partial ? " +" : ""), "n"]]);
+  table($("contracts"), d.contracts, [
+    ["Contract", r => r.title || r.contract], ["Runs", r => num(r.runs), "n"], ["Done", r => num(r.complete), "n"],
+    ["Failed", r => num((r.fail || 0) + (r.abandon || 0)), "n"], ["Typical time", r => dur(r.median_dur_s), "n"],
+    ["Typical pay", r => r.typical_auec === null ? "–" : num(r.typical_auec), "n"], ["Last", r => date(r.last), "n"]]);
+  const tm = v => v === null || v === undefined ? "–" : dur(v);
+  table($("ships"), d.ships, [
+    ["Ship", r => r.name || r.class], ["Times piloted", r => num(r.flights), "n"], ["Last flown", r => date(r.last_flown), "n"],
+    ["Time aboard", r => tm(r.time_s), "n"], ["Pilot", r => tm(r.pilot_s), "n"], ["Gunner", r => tm(r.gunner_s), "n"],
+    ["Crew", r => tm(r.crew_s), "n"]]);
+  table($("seats"), d.seats, [
+    ["Ship", r => r.name || r.class], ["Seat", r => r.seat || "–"], ["Role", r => r.role || "–"], ["Time", r => dur(r.time_s), "n"]],
+    "Nothing recorded yet.");
+}
+async function poll() {
+  try {
+    const r = await fetch("/api/stats" + (chosen ? "?channel=" + encodeURIComponent(chosen) : ""), {cache: "no-store"});
+    render(await r.json());
+  } catch (e) { render(null); }
+}
+poll();
+setInterval(poll, 60000);
+</script>
+</body>
+</html>

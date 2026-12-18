@@ -136,3 +136,36 @@ def test_linux_steam_proton_prefix(tmp_path):
     assert flat / "steamapps" / "compatdata" / "1" / "pfx" / pathlib.Path(*WINE) not in paths.candidates(**kw(tmp_path))
     install(flat / "steamapps" / "compatdata" / "1" / "pfx" / pathlib.Path(*WINE), "PTU")
     assert flat / "steamapps" / "compatdata" / "1" / "pfx" / pathlib.Path(*WINE) in paths.candidates(**kw(tmp_path))
+
+
+def test_newer_channel(tmp_path):
+    import os
+    def log(channel, age, now=1000.0):
+        d = tmp_path / channel
+        d.mkdir(exist_ok=True)
+        f = d / "Game.log"
+        f.write_text("x")
+        os.utime(f, (now - age, now - age))
+    log("PTU", 400); log("LIVE", 5)
+    assert paths.newer_channel(tmp_path, "PTU", 1000.0) == "LIVE"          # moved to LIVE
+    assert paths.newer_channel(tmp_path, "LIVE", 1000.0) is None           # already there
+    log("PTU", 10)
+    assert paths.newer_channel(tmp_path, "PTU", 1000.0) is None            # still being written
+    log("PTU", 400); log("LIVE", 300)
+    assert paths.newer_channel(tmp_path, "PTU", 1000.0) is None            # game closed: nothing fresh
+    log("LIVE", 500); log("PTU", 600); log("HOTFIX", 30)
+    assert paths.newer_channel(tmp_path, "LIVE", 1000.0) == "HOTFIX"
+    assert paths.newer_channel(None, "LIVE", 1000.0) is None
+    assert paths.newer_channel(tmp_path / "missing", "LIVE", 1000.0) is None
+
+
+def test_game_process(tmp_path):
+    from sctelemetry import paths as P
+    assert P.game_process(tmp_path / "nope") is None and P.game_process(tmp_path) is None
+    def proc(pid, comm, cmdline):
+        d = tmp_path / str(pid); d.mkdir()
+        (d / "comm").write_text(comm + "\n"); (d / "cmdline").write_bytes(cmdline)
+    proc(10, "python3", b"python3\0scan.py\0C:\\x\\StarCitizen.exe\0")   # a tool naming the exe: not the game
+    assert P.game_process(tmp_path) is False
+    proc(11, "wine64-preloader", b"Z:\\games\\LIVE\\Bin64\\StarCitizen.exe\0-no_login\0")
+    assert P.game_process(tmp_path) is True

@@ -1,7 +1,7 @@
 ---
 title: "Alerts: toasts, sounds and spoken callouts"
 tags: [docs, telemetry]
-updated: 2026-11-21
+updated: 2026-12-18
 ---
 
 # Alerts: toasts, sounds and spoken callouts
@@ -101,7 +101,7 @@ Without any TTS, the bridge still plays the three severity sounds, and a sound-e
 Common fields: `id` (`^[a-z0-9_]{1,48}$`), `kind`, `enabled`, `severity` (`info|warn|critical`), `scope` (`any|vehicle|pilot|on_foot`), `cooldown_s`, `debounce_s` (the condition must hold this long), `message` (toast template), `speech` (short and speakable, or `null`), `sound` (id or `null`), `verified`, `description`, `when` (a guard condition), `supersedes` (rule ids), `on_entry`.
 
 **Conditions.** A condition is `{path, op, value}`, `{all: [...]}`, `{any: [...]}` or `{not: c}`.
-- `path` is a dotted frame path, or a `$derived` value: `$oxygen` (current / max), `$shield_faces_down`, `$quantum_seen`.
+- `path` is a dotted frame path, or a `$derived` value: `$oxygen` (current / max), `$hunger` and `$thirst` (current / max, 1 = full), `$decoys` and `$noise` (the `weapons.countermeasures` amount of that type; no value when the frame does not list the type), `$shield_faces_down`, `$quantum_seen`.
 - `op` is one of `< <= > >= == != in`.
 - `==` also matches enum suffixes, so `"DEPLOYED"` matches `VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED`.
 - `FLT_MAX` sentinels and NaN read as missing. Missing data never fires a rule.
@@ -132,8 +132,8 @@ A cooldown never drops an alert. If the condition still holds when the cooldown 
 |---|---|---|---|---|
 | boost_low | boost reserves ≤ 25 %, re-arm 35 % | warn | "Boost {pct_words} percent" | verified |
 | boost_empty | boost reserves ≤ 1 %, re-arm 10 % | warn | "Boost depleted" | verified; supersedes boost_low. **`boost.critical` is not used**: it turns true at about 25 % on RSI_Perseus and stays true until reserves recover, so it is not "empty" |
-| hydrogen_low / hydrogen_critical | ≤ 20 % / ≤ 10 %, debounce 2 s, only while `power.engines` | warn / crit | "Hydrogen {pct_words} percent" / "Hydrogen critical" | verified: hydrogen **reads 0 with engines off** and glitches to 0 for single frames |
-| quantum_low | ≤ 15 % once quantum has read > 0 on this vehicle | warn | "Quantum fuel low" | **unverified** (quantum fuel was always 0 on the observed ships) |
+| hydrogen_low / hydrogen_critical | ≤ 20 % / ≤ 10 %, debounce 2 s, only while `power.engines` | warn / crit | "Hydrogen {pct_words} percent" / "Hydrogen critical" | verified: hydrogen **reads 0 with engines off** and glitches to 0 for single frames. A crossing with the engines on has not been recorded yet (engines-on readings stayed above 93 %) |
+| quantum_low | ≤ 20 %, re-arm 25 %, once quantum has read > 0 on this vehicle | warn | "Quantum fuel low" | **unverified**. CL 13248297 always read quantum fuel 0, so the rule never armed there. CL 13461600 reports it (1.0 on an RSI Perseus, 2026-12-18 sample), so the rule now arms, but a drop to 20 % has not been recorded yet |
 | shields_low | level ≤ 25 %, re-arm 40 %, while generators and emitters are on | warn | "Shields low" | verified (combat recording); deliberate shields-off and power-on charging stay silent |
 | shield_face_down | a face ≤ 0.01 while level > 5 % and the face's tuning share > 5 % | warn | "Shield face down" | **unverified**; respects tuning: the share is learned at full charge, so a face tuned to 0.6 is not DOWN |
 | shield_emitters_lost | emitters off while generators are on, debounce 1 s | crit | "Shield emitters offline" | **unverified**; a shields-off toggle drops both, so it stays silent |
@@ -141,12 +141,22 @@ A cooldown never drops an alert. If the condition still holds when the cooldown 
 | missile_warning | `misl` → MAJOR | crit | "Missile warning" | verified (combat) |
 | hit_warning | `hit` → MAJOR, cooldown 15 s | warn | "Taking hits" | verified (combat) |
 | proximity_warning | `prox` → MAJOR, cooldown 10 s | warn | "Proximity" | verified |
-| oxygen_low | oxygen current/max ≤ 25 % | crit | "Oxygen low" | **unverified** |
+| oxygen_low | oxygen current/max ≤ 25 % | crit | "Oxygen low" | **unverified**; oxygen reads current 1 / max 1 in every recording, even on foot in unbreathable air, so it cannot fire on this build's data |
+| health_half | vitals health ≤ 50 while > 0 (re-arm > 60); `health_low` supersedes it | warn | "Health fifty" | **unverified** |
+| hunger_low / hunger_critical | food current/max ≤ 25 % / ≤ 10 % while alive (re-arm > 35 % / > 15 %), 100 % = full | warn / crit | "Food low" / "Food critical" | **unverified** (gauge seen live on 4.10, thresholds not reached) |
+| thirst_low / thirst_critical | hydration current/max ≤ 25 % / ≤ 10 % while alive | warn / crit | "Drink low" / "Drink critical" | **unverified** |
 | health_low | vitals health ≤ 30 while > 0 | crit | "Health low" | verified (health observed changing). Death drops it from about 96 to 0 in one frame in two recordings, so `when: health > 0` keeps the death silent. A death is not "health low" |
-| radiation | ambient radiation > 0 for 2 s | warn | "Radiation detected" | **unverified** |
+| radiation / radiation_critical | ambient radiation rate ≥ 0.3 / ≥ 0.7 for 2 s (re-arm < 0.2 / < 0.5) | warn / crit | "Radiation detected" / "Radiation critical" | **unverified**; a trace above 0 no longer fires. The thresholds are guesses: the rate is 0 in every recording and the proto gives no unit |
+| body_cold / body_cold_critical | body temperature ≤ 35.0 °C / ≤ 34.0 °C while alive, debounce 3 s | warn / crit | "Body temperature low" / "Hypothermia" | **unverified**; reads `body_temperature.current` (`max` is always 100). `current` is 36.5 in every recording, even at an external temperature of -273 °C, so these rules cannot fire on this build's data |
+| body_hot / body_hot_critical | body temperature ≥ 39.0 °C / ≥ 40.0 °C while alive, debounce 3 s | warn / crit | "Body temperature high" / "Hyperthermia" | **unverified** |
 | unbreathable | breathable_atmosphere → false on foot (also on stepping out) | warn | "Unbreathable atmosphere" | **unverified** |
 | gear_overspeed | gear DEPLOYED, speed > 120 m/s, not landed, debounce 1 s | warn | "Gear down, overspeed" | verified |
 | g_load | g_meter.current ≥ 9 with G-safe inactive | warn | "G load" | verified |
+| decoys_empty / noise_empty | `$decoys` / `$noise` ≤ 0 in the pilot seat, debounce 1 s, re-arm at ≥ 1 | warn | "Decoys empty" / "Noise empty" | **unverified**. Scope `pilot`: gunner and crew seats always read 0 (Polaris recording). The 0 → 10 → 48 fill after entering the seat falls inside the settle time |
+| crimestat_raised / crimestat_high | `actor.state.crime_stat` ≥ 1 / ≥ 3 while `game.state` is IN_GAME (re-arm at 0 / ≤ 2) | warn / crit | "CrimeStat raised" / "CrimeStat high" | **unverified** (always 0 in the live sample); `crimestat_high` supersedes `crimestat_raised`. A CrimeStat you already have when the game loads is the baseline |
+| server_fps_low | `game.debug.server.fps` ≤ 10 for 5 s while in game, re-arm > 15; 0 counts as not reported | warn | "Server FPS low" | **unverified**. The `game.debug` rules need the debug display-info cvar; without it the block is absent and they stay silent |
+| ping_high | `game.debug.network.ping_ms` ≥ 200 for 5 s while in game, re-arm < 150 | warn | "High ping" | **unverified** |
+| packet_loss | `game.debug.network.packet_loss_percent` ≥ 2 for 5 s while in game, re-arm < 1 | warn | "Packet loss" | **unverified**. No rule for `server.hitch_count`: the engine has no "counter went up" kind |
 | leaving_armistice | ZONE event "Leaving … Armistice" | info | "Leaving armistice" | verified (Game.log) |
 | session_join | SESSION_JOIN / SESSION_SHARD_CHANGE | info | none, no sound | toast only |
 | qt_arrived | QT_ARRIVED with `self: true` | info | "Arrived" | verified (Game.log) |
@@ -159,6 +169,8 @@ A cooldown never drops an alert. If the condition still holds when the cooldown 
 | `20261121-150112` Perseus flight | boost_low 1, boost_empty 2, proximity 3, gear_overspeed 1, g_load 1 |
 | `20261121-165507` Paladin shields + tuning | boost_low 1, boost_empty 1; no shields_low and no face DOWN during power-on charge-up or 80/160 and 60/220 tuning |
 | `20261121-160738` combat | hit 9, prox 9, missile 6, boost_low 2, shields_low 2, boost_empty 1 (no health_low: the one drop to 0 was the death) |
+
+The countermeasure, CrimeStat and `game.debug` rules fire in none of the local recordings (all 20 replayed on 2026-12-18).
 
 `tests/test_alerts.py::test_replay_recordings_sensible_counts` pins the first two results. The test is skipped when the local recordings are missing.
 

@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SC Missions</title>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<style>
+:root{
+  --accent:#3b82f6; --bg:#020617; --card:#0f172a; --raise:#1e293b; --text:#f8fafc; --muted:#94a3b8;
+  --line:color-mix(in srgb,var(--text) 14%,transparent);
+  --ok:#22c55e; --warn:#eab308; --bad:#ef4444; --info:#60a5fa;
+  --mono:ui-monospace,"JetBrains Mono","Cascadia Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);
+  font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px 20px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:17px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+h1 a{color:var(--muted);text-decoration:none;font-weight:400;font-size:13px;margin-left:10px;text-transform:none;letter-spacing:0}
+h1 a:hover{color:var(--text)}
+.shard{font:600 20px var(--mono)}
+.sub{color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);
+  font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+.pill::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.ok,.nominal{color:var(--ok)} .degraded,.warn,.minor{color:var(--warn)} .major{color:var(--bad)}
+.ok{color:var(--ok)} .degraded,.warn{color:var(--warn)} .bad{color:var(--bad)} .unknown,.off{color:var(--muted)} .info{color:var(--info)}
+.spacer{flex:1}
+main{display:grid;gap:14px;padding:14px 20px 28px;grid-template-columns:repeat(12,minmax(0,1fr))}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+section h2{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+  display:flex;justify-content:space-between;gap:10px}
+section h2 span{font-weight:400;letter-spacing:0;text-transform:none}
+.c4{grid-column:span 4} .c5{grid-column:span 5} .c6{grid-column:span 6} .c7{grid-column:span 7} .c8{grid-column:span 8} .c12{grid-column:span 12}
+@media (max-width:1100px){.c4,.c5,.c6,.c7,.c8{grid-column:span 12}}
+.empty{color:var(--muted);padding:4px 0}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding:8px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0;padding-top:0}
+.title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meta{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.right{text-align:right;font-family:var(--mono);white-space:nowrap}
+.big{font:600 20px var(--mono)}
+.tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:4px;background:var(--raise);color:var(--muted);
+  font-size:11px;font-weight:600;vertical-align:1px}
+.tag.bp{color:var(--info)} .tag.trk{color:var(--ok)}
+.bar{grid-column:1/-1;height:4px;border-radius:2px;background:var(--raise);overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px 16px}
+.stat b{display:block;font:600 19px var(--mono)}
+.stat span{color:var(--muted);font-size:12px}
+.note{color:var(--muted);font-size:12px;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+td{padding:5px 8px 5px 0;border-top:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+tr:first-child td{border-top:0}
+td.t{width:88px;color:var(--muted);font-family:var(--mono)} td.n{width:110px;text-align:right;font-family:var(--mono)}
+td.s{width:110px;color:var(--muted)} td.r{width:86px}
+ul{margin:0;padding:0;list-style:none}
+li.reason{color:var(--warn);padding:2px 0}
+#banner{grid-column:1/-1;border-color:var(--warn);color:var(--warn)}
+</style>
+</head>
+<body>
+<header>
+  <h1>SC Missions <a href="/stats">stats</a> <a href="/">telemetry dashboard</a></h1>
+  <span class="shard" id="shard">–</span>
+  <span class="sub" id="region"></span>
+  <span class="pill unknown" id="health">server ?</span>
+  <span class="sub" id="seen"></span>
+  <span class="spacer"></span>
+  <span class="pill off" id="src-log">Game.log</span>
+  <span class="pill off" id="src-grpc">telemetry</span>
+</header>
+<main>
+  <section id="banner" hidden></section>
+
+  <section class="c12" id="arena-box" hidden>
+    <h2>Arena Commander <span id="arena-sub"></span></h2>
+    <div class="stats" id="arena"></div>
+    <div class="note">The game log carries no kills, score, wave or player count, so none are shown.</div>
+  </section>
+
+  <section class="c7">
+    <h2>Active contracts <span id="active-n"></span></h2>
+    <div id="active"></div>
+  </section>
+  <section class="c5">
+    <h2>Cooldowns <span>back on the board</span></h2>
+    <div id="cooldowns"></div>
+  </section>
+
+  <section class="c7">
+    <h2>Game session <span id="session-sub"></span></h2>
+    <div class="stats" id="session"></div>
+    <div class="note" id="session-note"></div>
+  </section>
+  <section class="c5">
+    <h2>Server <span id="server-sub"></span></h2>
+    <div class="stats" id="server"></div>
+    <ul id="reasons" style="margin-top:10px"></ul>
+  </section>
+
+  <section class="c5">
+    <h2>Session log</h2>
+    <table id="events"></table>
+  </section>
+  <section class="c7">
+    <h2>Mission log <span id="earn-sub"></span></h2>
+    <table id="recent"></table>
+  </section>
+
+  <section class="c12">
+    <h2>Ship <span id="ship-sub"></span></h2>
+    <div id="ship-lights" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px"></div>
+    <div class="stats" id="flight" style="margin-bottom:12px"></div>
+    <div class="stats" id="ship"></div>
+    <div class="note" id="ship-note"></div>
+  </section>
+
+  <section class="c12">
+    <h2>Vitals <span id="vitals-sub"></span></h2>
+    <div class="stats" id="vitals"></div>
+  </section>
+
+  <section class="c12">
+    <h2>Blueprints <span id="bp-sub"></span></h2>
+    <div id="blueprints"></div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let data = null, skew = 0, lastOk = 0;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+const now = () => Date.now() / 1000 + skew;
+const num = n => n === null || n === undefined ? "–" : Math.round(n).toLocaleString("en-US");
+function dur(s) {
+  if (s === null || s === undefined) return "–";
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(x).padStart(2, "0")}s` : `${x}s`;
+}
+const clock = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "";
+function ago(t) {
+  if (!t) return "–";
+  const d = now() - t;
+  return d < 90 ? "just now" : d < 5400 ? `${Math.round(d / 60)} min ago` : d < 172800 ? `${Math.round(d / 3600)} h ago`
+    : `${Math.round(d / 86400)} d ago`;
+}
+function fill(node, kids) { node.replaceChildren(...kids); }
+function stat(value, label, cls) {
+  const s = el("div", "stat");
+  s.append(el("b", cls || "", value), el("span", "", label));
+  return s;
+}
+const RESULT = {complete: "ok", fail: "bad", abandon: "warn", withdrawn: "unknown", expired: "unknown"};
+
+function cooldownState(c, t) {
+  if (c.due === null || c.due === undefined) return ["no timer known", "unknown"];
+  if (t < c.due) return [dur(c.due - t), "info"];
+  if (c.latest && t < c.latest) return [`maybe up · latest in ${dur(c.latest - t)}`, "warn"];
+  return ["up", "ok"];
+}
+
+function render() {
+  const d = data, t = now();
+  const stale = !lastOk || Date.now() - lastOk > 10000;
+  const banner = $("banner");
+  if (stale || !d || !d.available) {
+    banner.hidden = false;
+    banner.textContent = stale ? "Bridge not answering. Is sctelemetry still running?"
+      : `Missions data is off (${d.reason || "unknown"}): the bridge needs Game.log.`;
+    if (!d || !d.available) return;
+  } else banner.hidden = true;
+
+  const sv = d.server || {}, h = sv.health || {};
+  $("shard").textContent = sv.shard_short || "not on a server";
+  $("region").textContent = [sv.region, sv.channel].filter(Boolean).join(" · ");
+  $("health").className = "pill " + (h.level || "unknown");
+  $("health").textContent = `server ${h.level || "?"}` + (h.level && h.level !== "unknown" ? ` ${h.score}` : "");
+  $("seen").textContent = !sv.shard ? "" : sv.seen_before
+    ? `been here before: visit ${sv.visits}, last ${ago(sv.last_seen)}` : "first time on this shard";
+  $("src-log").className = "pill " + (d.source.gamelog ? "ok" : "off");
+  $("src-grpc").className = "pill " + (d.source.grpc ? "ok" : "off");
+  $("src-grpc").textContent = d.source.grpc ? "telemetry" : "telemetry off (log only)";
+
+  // active
+  const act = d.active || [];
+  $("active-n").textContent = act.length ? `${act.length}` : "";
+  fill($("active"), act.length ? act.map(a => {
+    const r = el("div", "row"), ti = el("div", "title", a.title);
+    if (a.tracked) ti.append(el("span", "tag trk", "TRACKED"));
+    if (a.shared) ti.append(el("span", "tag", "SHARED"));
+    if (a.blueprint) ti.append(el("span", "tag bp", a.rewards ? `BP ${a.rewards.owned}/${a.rewards.total}` : "BP"));
+    const prog = a.objectives_total ? `${a.objectives_done || 0}/${a.objectives_total}` : "";
+    r.append(ti, el("div", "right", a.accepted ? dur(t - a.accepted) : ""),
+             el("div", "meta", [a.type, a.giver, a.objective].filter(Boolean).join(" · ") || "–"),
+             el("div", "right sub", prog));
+    if (a.rewards && a.rewards.missing.length)
+      r.append(el("div", "meta info", "missing: " + a.rewards.missing.join(", ")), el("div"));
+    if (a.objectives_total) {
+      const bar = el("div", "bar"), i = el("i");
+      i.style.width = `${100 * (a.objectives_done || 0) / a.objectives_total}%`;
+      bar.append(i); r.append(bar);
+    }
+    return r;
+  }) : [el("div", "empty", "No contract accepted.")]);
+
+  // cooldowns
+  const quiet = !!sv.shard && !sv.missions_this_visit && !act.length;  // no mission activity this stay
+  const cds = quiet ? [] : (d.cooldowns || []);
+  fill($("cooldowns"), cds.length ? cds.map(c => {
+    const [txt, cls] = cooldownState(c, t), r = el("div", "row");
+    r.append(el("div", "title", c.title), el("div", "right big " + cls, txt),
+             el("div", "meta", `${c.result} ${ago(c.last_end)} · timer: ${c.basis}`), el("div"));
+    return r;
+  }) : [el("div", "empty", quiet ? "No mission done on this server yet." : "Nothing cooling down.")]);
+
+  // session
+  const s = d.session, e = d.earnings || {};
+  if (s) {
+    const w = s.wallet || {}, m = s.missions || {}, es = e.session;
+    $("session-sub").textContent = `${s.running ? "playing" : "last session"} · ${dur(s.play_s)} · since ${clock(s.start)}`;
+    fill($("session"), [
+      ...("balance" in w ? [stat(num(w.balance), "wallet balance aUEC")] : []),
+      stat(w.net === null ? "–" : (w.net >= 0 ? "+" : "") + num(w.net), "wallet net aUEC", w.net > 0 ? "ok" : w.net < 0 ? "bad" : ""),
+      stat(num(w.income), "income"), stat(num(w.spent), "spent"),
+      stat(num(s.mission_income), "mission payouts"),
+      stat(es && es.rate_h ? num(es.rate_h) : "–", "aUEC / h (farm session)"),
+      stat(`${m.complete || 0}/${m.accepted || 0}`, "contracts done"),
+      stat(String((m.fail || 0) + (m.abandon || 0)), "failed / abandoned"),
+      stat(String(s.shards), "shards"), stat(String(s.disconnects), "drops", s.disconnects ? "warn" : ""),
+      stat(String(s.deaths ?? "–"), "deaths"), stat(String(s.blueprints), "blueprints"),
+    ]);
+    const notes = [];
+    if (!d.source.grpc) notes.push("Telemetry stream off: money figures need it.");
+    else if (w.partial) notes.push("Wallet sums are a lower bound: sampling started after the session did.");
+    if (es && es.partial) notes.push("Farm earnings leave out runs with no known payout yet.");
+    $("session-note").textContent = notes.join(" ");
+  } else {
+    $("session-sub").textContent = "";
+    fill($("session"), [el("div", "empty", "No game launch seen in Game.log yet.")]);
+    $("session-note").textContent = "";
+  }
+
+  // server
+  $("server-sub").textContent = sv.shard || "";
+  fill($("server"), [
+    stat(sv.since ? dur(t - sv.since) : "–", "on this shard"),
+    stat(String(sv.visits || 0), "visits"), stat(String(sv.missions_done_here || 0), "contracts done here"),
+    stat(`${h.inventory_fail_pct ?? 0}%`, `inventory fails (${h.inventory_requests || 0} req, 5 min)`,
+         h.inventory_fail_pct >= 5 && h.inventory_requests >= 8 ? "warn" : ""),
+    stat(String(h.disconnects_1h || 0), "drops, last hour", h.disconnects_1h ? "warn" : ""),
+    ...(h.server_fps !== undefined ? [stat(String(h.server_fps), "server fps", h.server_fps < 10 ? "bad" : "")] : []),
+  ]);
+  const rs = (h.reasons || []).map(x => el("li", "reason", x));
+  if (h.last_disconnect) rs.push(el("li", "sub", `last drop ${ago(h.last_disconnect.t)}: ${h.last_disconnect.code} ${h.last_disconnect.reason}`));
+  fill($("reasons"), rs);
+
+  // session log
+  const evs = (s && s.events) || [];
+  fill($("events"), evs.length ? evs.map(x => {
+    const tr = el("tr");
+    tr.append(el("td", "t", clock(x.t)), el("td", "", x.text),
+              el("td", "n " + (x.kind === "income" ? "ok" : x.kind === "spend" ? "bad" : ""),
+                 x.auec ? (x.kind === "spend" ? "−" : "+") + num(x.auec) : ""));
+    return tr;
+  }) : [el("tr", "", "")]);
+  if (!evs.length) $("events").firstChild.append(el("td", "empty", "Nothing yet."));
+
+  // mission log
+  const tod = e.today || {};
+  $("earn-sub").textContent = `today: ${tod.runs || 0} runs` + (tod.earned ? ` · ${tod.partial ? "≥ " : ""}${num(tod.earned)} aUEC` : "");
+  const rec = d.recent || [];
+  fill($("recent"), rec.length ? rec.map(r => {
+    const tr = el("tr"), typ = (e.per_contract || {})[r.contract];
+    tr.append(el("td", "t", clock(r.ended)), el("td", "", (r.title || r.contract || "Contract") + (r.shared ? " (shared)" : "")),
+              el("td", "r " + (RESULT[r.result] || "unknown"), r.result), el("td", "t", dur(r.dur_s)),
+              el("td", "n", r.auec ? "+" + num(r.auec) : typ && r.result === "complete" && !r.shared ? "~" + num(typ.typical) : ""),
+              el("td", "s", r.shard_short || ""));
+    return tr;
+  }) : [el("tr", "", "")]);
+  if (!rec.length) $("recent").firstChild.append(el("td", "empty", "No finished contract in the history."));
+
+  // arena
+  const ar = d.arena;
+  $("arena-box").hidden = !ar;
+  if (ar) {
+    $("arena-sub").textContent = [ar.mode_name, ar.map_name].filter(Boolean).join(" · ");
+    fill($("arena"), [
+      stat(ar.mode_name || "loading", "mode"), stat(ar.map_name || "–", "map"),
+      stat(dur(Math.max(0, t - ar.since)), "in match"), stat(ar.shard_short || "–", "match server"),
+      stat(String(ar.ships_lost), "ships lost", ar.ships_lost ? "bad" : ""), stat(String(ar.deaths), "deaths"),
+    ]);
+  }
+
+  // vitals
+  const vt = d.vitals, MODES = {onfoot: "on foot", eva: "EVA", pilot: "pilot", gunner: "gunner", crew: "crew", seated: "seated"};
+  $("vitals-sub").textContent = MODES[d.mode] || "";
+  const p100 = v => v === null || v === undefined ? "–" : `${Math.round(v * 100)}%`;
+  fill($("vitals"), vt ? [
+    stat(vt.heart_rate === null ? "–" : `${vt.heart_rate} bpm`, "heart rate"),
+    stat(p100(vt.health), "health", vt.health !== null && vt.health < 0.5 ? "bad" : ""),
+    stat(p100(vt.oxygen), "oxygen", vt.oxygen !== null && vt.oxygen < 0.3 ? "warn" : ""),
+    stat(vt.temperature === null ? "–" : `${vt.temperature} °C`, "body temperature"),
+    stat(p100(vt.hunger), "food", vt.hunger !== null && vt.hunger < 0.25 ? "warn" : ""),
+    stat(p100(vt.thirst), "hydration", vt.thirst !== null && vt.thirst < 0.25 ? "warn" : ""),
+  ] : [el("div", "empty", "Needs the telemetry stream.")]);
+
+  // ship
+  const sh = d.ship;
+  if (sh) {
+    const nv = (v, unit) => v === null || v === undefined ? "–" : `${typeof v === "number" ? v.toLocaleString("en-US") : v}${unit || ""}`;
+    const cm = sh.cm ? Object.entries(sh.cm).map(([k, v]) => `${k} ${v}`).join(" · ") : "–";
+    fill($("flight"), [
+      stat(sh.role || "–", "seat"),
+      stat(nv(sh.speed, " m/s"), "speed"), stat(nv(sh.heading, "°"), "heading"), stat(nv(sh.altitude, " m"), "altitude"),
+      stat(sh.g === null ? "–" : `${sh.g.toFixed(1)} / ${sh.g_peak === null ? "–" : sh.g_peak.toFixed(1)}`, "G now / peak"),
+      stat(p100(sh.hydrogen), "hydrogen", sh.hydrogen !== null && sh.hydrogen < 0.2 ? "bad" : ""),
+      stat(p100(sh.quantum), "quantum fuel", sh.quantum !== null && sh.quantum < 0.2 ? "warn" : ""),
+      stat(p100(sh.boost), "boost"),
+      stat(sh.landed === null ? "–" : sh.landed ? "landed" : "flying", "state"), stat(sh.gear || "–", "gear"),
+      stat(sh.master ? sh.master + (sh.spooled === false ? " (spooling)" : "") : "–", "master mode"),
+      stat(cm, "countermeasures"),
+      stat((sh.power_off || []).map(x => x.replace(/_/g, " ")).join(", ") || "none", "switched off"),
+    ]);
+    const df = sh.defence || {}, pct = v => v === null || v === undefined ? null : `${Math.round(v * 100)}%`;
+    $("ship-sub").textContent = sh.name || sh.class || "";
+    fill($("ship-lights"), Object.entries(sh.lights || {}).map(([k, v]) => el("span", "pill " + (v === "off" ? "off" : v), k + ((sh.flashing || []).includes(k) ? " !" : ""))));
+    const mult = m => m ? Object.entries(m).map(([k, v]) => `${k.slice(0, 4)} ×${v}`).join("  ") : "–";
+    fill($("ship"), [
+      stat(pct(sh.hull) ?? "–", "hull (live)", sh.hull !== null && sh.hull < 0.5 ? "bad" : ""),
+      stat(pct(sh.shield) ?? "–", "shields (live)", sh.shield !== null && sh.shield < 0.3 ? "warn" : ""),
+      stat(num(df.armor_health), "armour health (stock)"),
+      stat(num(df.shield_health), "shield health (stock)"),
+      stat(num(df.shield_regen), "shield regen / s (stock)"),
+      stat(mult(df.armor_damage_multiplier), "armour damage taken"),
+      stat(mult(df.armor_deflection), "armour deflection"),
+    ]);
+    $("ship-note").textContent = (sh.role && sh.role !== "pilot" && sh.speed === null ? "Speed and fuel are not reported for this seat. " : "") + (sh.hull === null ? "This game build does not send hull or shield levels; the lights above are live. " : "")
+      + "Stock figures are game data for the ship's default loadout, not its current state.";
+  } else {
+    $("ship-sub").textContent = "";
+    fill($("ship-lights"), []);
+    fill($("flight"), []);
+    fill($("ship"), [el("div", "empty", d.source.grpc ? "On foot." : "Needs the telemetry stream.")]);
+    $("ship-note").textContent = "";
+  }
+
+  // blueprints
+  const bp = d.blueprints || {}, cx = bp.codex || {};
+  $("bp-sub").textContent = cx.available ? `StarOrg Codex: ${cx.owned_total} owned · ${cx.contracts_with_blueprints} contracts reward blueprints`
+    : "StarOrg Codex lookup off (start the bridge with --codex)";
+  const got = bp.session || [];
+  fill($("blueprints"), got.length ? got.map(b => {
+    const r = el("div", "row");
+    r.append(el("div", "title", b.name), el("div", "right sub", clock(b.t)), el("div", "meta", b.contract || ""), el("div"));
+    return r;
+  }) : [el("div", "empty", `No blueprint received this session. ${bp.total_known || 0} in your log history.`)]);
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/missions", {cache: "no-store"});
+    if (r.ok) {
+      data = await r.json();
+      lastOk = Date.now();
+      if (typeof data.now === "number") skew = data.now - Date.now() / 1000;
+    }
+  } catch (_) { /* banner shows after 10 s */ }
+  render();
+}
+poll();
+setInterval(poll, 2000);
+setInterval(render, 1000);
+</script>
+</body>
+</html>

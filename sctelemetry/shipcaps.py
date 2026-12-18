@@ -28,7 +28,7 @@ CAPS = ("mining", "salvage", "refuel", "tractor", "guns", "scan", "quantum", "qe
 SHIPS_FILE = "game-ships.json"
 SALVAGE_FILE = "game-salvage.json"
 CACHE_PATH = stubs.ROOT / ".tmp" / "ship-capabilities.json"
-CACHE_VERSION = 5  # 3: + manufacturer / size / crew per class (Nearby lookup info); 4: upstream `capabilities`; 5: upstream manufacturer name
+CACHE_VERSION = 6  # 6: + defence (armour, shield, hull normalisation); 3: + manufacturer / size / crew per class (Nearby lookup info); 4: upstream `capabilities`; 5: upstream manufacturer name
 RECHECK_S = 5.0  # min seconds between mtime checks of the source file
 RECORD_PREFIX = "EntityClassDefinition."
 # dataset `manufacturer` codes -> names (the dataset carries only the code; `_2025`-style suffixes stripped)
@@ -174,6 +174,29 @@ def _pos_int(v) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
 
 
+def _num_map(d, keys=("physical", "energy", "distortion")) -> dict | None:
+    out = {k: d[k] for k in keys if isinstance(d, dict) and isinstance(d.get(k), (int, float))
+           and not isinstance(d.get(k), bool)}
+    return out or None
+
+
+def vehicle_defence(v: dict) -> dict | None:
+    """Static defence figures of a dataset vehicle with its stock loadout (never live state): armour
+    health / deflection / damage multipliers, total shield health and regeneration, hull normalisation."""
+    def num(x):
+        return x if isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0 else None
+
+    ar = v.get("armor") if isinstance(v.get("armor"), dict) else {}
+    tot = v.get("totals") if isinstance(v.get("totals"), dict) else {}
+    hull = v.get("hull") if isinstance(v.get("hull"), dict) else {}
+    out = {"armor_health": num(ar.get("health")) or num(tot.get("armorHealth")),
+           "armor_deflection": _num_map(ar.get("deflection")),
+           "armor_damage_multiplier": _num_map(ar.get("damageMultiplier")),
+           "shield_health": num(tot.get("shieldHealth")), "shield_regen": num(tot.get("shieldRegen")),
+           "hull_damage_normalization": num(hull.get("damageNormalization"))}
+    return out if any(x is not None for x in out.values()) else None
+
+
 def build_table(ships: dict, salvage: dict | None = None) -> dict[str, dict]:
     """game-ships.json dict -> {CLASS: {class, display_name, role, career, manufacturer, manufacturer_code,
     size, crew, caps}}. Variants sharing a class keep the first variant's descriptive fields."""
@@ -197,7 +220,7 @@ def build_table(ships: dict, salvage: dict | None = None) -> dict[str, dict]:
                       "manufacturer_code": vehicle_manufacturer(v)[0],
                       "manufacturer": vehicle_manufacturer(v)[1],
                       "size": _pos_int(v.get("size")), "crew": _pos_int(v.get("crewSize")),
-                      "caps": caps, "variants": 1}
+                      "defence": vehicle_defence(v), "caps": caps, "variants": 1}
     return table
 
 
@@ -335,6 +358,18 @@ class ShipCaps:
         return {"display_name": e["display_name"], "manufacturer": e.get("manufacturer"),
                 "manufacturer_code": e.get("manufacturer_code"), "role": e["role"], "career": e["career"],
                 "size": e.get("size"), "crew": e.get("crew"), "cargo_scu": e["caps"].get("cargo_scu")}
+
+
+def _defence(self, cls) -> dict | None:
+    """Static armour / shield / hull figures of a ship class from game data (stock loadout), or None."""
+    if not isinstance(cls, str) or not cls:
+        return None
+    self.maybe_reload()
+    e = self.table.get(cls)
+    return dict(e["defence"]) if e and e.get("defence") else None
+
+
+ShipCaps.defence = _defence
 
 
 def default(channel: str = "PTU", override=None) -> ShipCaps:

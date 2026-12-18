@@ -23,10 +23,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from sctelemetry import schema  # noqa: E402
 
-PROTO = schema.resolve()
 PKG = "sc.game.telemetry.v1"
 FLT_MAX = 3.4028234e38
-_FAKE_ID = re.compile(r"_\d{9,}$")
+_FAKE_ID = re.compile(r"_\d{6,}$")  # entity ids: 12 digits on weapons, 8 on some seats (CL 13461600)
 
 # (Message, field) -> units / semantics. Keep terse; "obs" = established from recordings.
 NOTES = {
@@ -55,25 +54,26 @@ NOTES = {
     ("ActorVitals", "intoxication_level"): "Integer level, 0 = sober.",
     ("ActorEnvironment", "external_temperature"): "°C.",
     ("ActorEnvironment", "ambient_radiation_rate"): "Radiation dose rate; 0 when none.",
-    ("ActorState", "seat_name"): "Seat entity name incl. trailing entity id, e.g. RSI_Perseus_Pilot_SeatDashboard_000000000002.",
+    ("ActorState", "seat_name"): "Seat entity name incl. trailing entity id, e.g. RSI_Perseus_Pilot_SeatDashboard_000000000002. "
+                                 "The id can be shorter than 9 digits (8 seen on CL 13461600): strip `_\\d{6,}$`.",
     ("ActorState", "uec_balance"): "Wallet in aUEC. int64 → JSON string.",
-    ("VehicleState", "name"): "Vehicle entity name incl. trailing entity id, e.g. RSI_Perseus_000000000001.",
+    ("VehicleState", "name"): "CL 13248297: entity name incl. trailing entity id, e.g. RSI_Perseus_000000000001. "
+                              "CL 13461600: display name with spaces, no entity id (use class_name for the class). "
+                              "Observed values withheld: the display name may be a player-chosen ship name (unverified).",
     ("VehicleState", "class_name"): "Vehicle class, e.g. RSI_Perseus.",
-    ("VehicleState", "manufacturer"): "Empty in PTU 5.0 recordings.",
-    ("VehicleState", "health"): "Hull health 0..1. PTU 5.0+.",
+    ("VehicleState", "manufacturer"): "Full manufacturer name, e.g. Roberts Space Industries (CL 13461600). Empty on CL 13248297.",
     ("VehicleState", "shields"): "PTU 5.0+.",
     ("VehicleState", "master_mode"): "PTU 5.0+.",
     ("VehicleShields", "level"): "Overall shield 0..1; 0 when emitters/generators unpowered.",
     ("VehicleShields", "faces"): "Per-face 0..1. 4 entries on Perseus; face order undocumented.",
     ("VehicleFlightInstruments", "speed"): "m/s.",
     ("VehicleFlightInstruments", "hydrogen_fuel"): "0..1 fraction.",
-    ("VehicleFlightInstruments", "quantum_fuel"): "0..1 fraction (0 throughout recordings).",
     ("VehicleFlightInstruments", "g_meter"): "current = G now; max = session PEAK G (only rises), not a limit.",
-    ("VehicleFlightInstruments", "altitude"): "m. FLT_MAX (3.4028235e38) when no reference body — treat abs(v) > 1e30 as absent.",
-    ("VehicleFlightInstruments", "radar_altitude"): "m above terrain. FLT_MAX sentinel as altitude.",
-    ("VehicleFlightInstruments", "vertical_speed_indicator"): "m/s, + = climbing.",
+    ("VehicleFlightInstruments", "radar_altitude"): "m above terrain. Not optional: FLT_MAX (3.4028235e38) when no reference "
+                                                    "body, still on CL 13461600 — treat abs(v) > 1e30 as absent.",
+    ("VehicleFlightInstruments", "vertical_speed_indicator"): "m/s, + = climbing. Planet-relative; 0 with no reference body.",
     ("VehicleFlightInstruments", "atmospheric_density"): "kg/m³ (≈1.2 at sea level).",
-    ("VehicleFlightInstruments", "heading"): "Degrees 0..360.",
+    ("VehicleFlightInstruments", "heading"): "Degrees 0..360. Planet-relative; 0 with no reference body.",
     ("VehicleThrusterBoost", "output"): "Current boost output 0..1.",
     ("VehicleThrusterBoost", "reserves"): "Boost reserve 0..1.",
     ("VehicleThrusterBoost", "critical"): "Reserves critically low.",
@@ -95,12 +95,17 @@ NOTES = {
     ("AxisFeedback", "resistance"): "Stick spring resistance (assumed 0..1).",
     ("AxisFeedback", "damping"): "Stick damping (assumed 0..1).",
     ("TurretFrame", "light_amplification"): "Night vision active.",
-    # PTU 5.0 CL 13273298+ (schema only; not yet observed live)
+    # PTU 5.0 CL 13273298+ (seen live on CL 13461600 unless marked otherwise)
     ("TelemetryStreamResponse", "header"): "Per-frame sequence + game time. CL 13273298+.",
-    ("TelemetryStreamResponse", "game"): "Game/session state; debug stats need server.game.telemetry.debug.displayinfo. CL 13273298+.",
-    ("FrameHeader", "sequence"): "Monotonic frame counter (assumed per stream).",
-    ("FrameHeader", "game_time_unix_ms"): "int64 → JSON string.",
-    ("VehicleFlightInstruments", "quantum_fuel"): "0..1 fraction. optional since CL 13273298: absent = no quantum drive / unknown.",
+    ("TelemetryStreamResponse", "game"): "Game/session state; debug stats need server.game.telemetry.debug.displayinfo "
+                                         "(debug not seen yet). CL 13273298+.",
+    ("FrameHeader", "sequence"): "Game frame number, not a per-stream counter: starts high and jumps by several "
+                                 "per delivered frame. uint64 → JSON string.",
+    ("FrameHeader", "game_time_unix_ms"): "Host wall-clock Unix ms (UTC), not universe time "
+                                          "(see GameDebugInfo.universe_time_unix_ms). int64 → JSON string. "
+                                          "Observed values withheld (real play times).",
+    ("VehicleFlightInstruments", "quantum_fuel"): "0..1 fraction. optional since CL 13273298: absent = no quantum drive / "
+                                                  "unknown. Read 0 on CL 13248297; 1.0 on RSI Perseus on CL 13461600.",
     ("VehicleFlightInstruments", "altitude"): "m. optional since CL 13273298 (absent = no reference body; older builds sent FLT_MAX — treat abs(v) > 1e30 as absent).",
     ("VehicleState", "health"): "Hull health 0..1. PTU 5.0+; optional since CL 13273298.",
     ("VehicleState", "quantum_travel"): "CL 13273298+.",
@@ -108,30 +113,36 @@ NOTES = {
     ("VehicleQuantumTravel", "calibration_ratio"): "Assumed 0..1.",
     ("VehicleQuantumTravel", "eta_seconds"): "Seconds to arrival; set while traveling (assumed).",
     ("VehicleQuantumTravel", "remaining_distance_m"): "Metres (double).",
-    ("ActorState", "operator_mode"): "Seat operator mode (flight/combat/mining/…). CL 13273298+.",
+    ("ActorState", "operator_mode"): "Seat operator mode (flight/combat/scanning/mining/…). CL 13273298+.",
     ("ActorState", "location"): "Location hierarchy + jurisdiction. CL 13273298+.",
-    ("ActorState", "tracked_contract"): "Tracked mission. CL 13273298+.",
+    ("ActorState", "tracked_contract"): "Tracked mission. CL 13273298+; not seen live yet.",
     ("ActorState", "crime_stat"): "CrimeStat level (assumed 0..5). CL 13273298+.",
     ("ActorState", "player_name"): "Local player handle. CL 13273298+.",
-    ("ActorLocation", "hierarchy"): "Outer → inner (assumed): system, planet, zone…",
+    ("ActorLocation", "hierarchy"): "Outer → inner: system, star, planet/moon, station/zone (1 recording).",
     ("ActorContract", "revision"): "Bumps when the tracked contract changes (assumed).",
     ("ContractDetails", "ends_at_unix_ms"): "int64 → JSON string.",
     ("GameDebugInfo", "universe_time_unix_ms"): "int64 → JSON string.",
     ("GameDebugInfo", "shard_id"): "e.g. ptu_use1b_13273298_010 (matches Game.log 'New Shard Id').",
 }
 
-# leaf field names whose observed values are private (wallet balance, player handle): shown as <redacted>
-SENSITIVE = frozenset({"uec_balance", "player_name"})
+# leaf field names whose observed values are private: shown as <redacted>. Wallet, handle, contract and shard
+# ids; contract text (a title, giver or objective can name a player); real wall-clock times (when you played)
+SENSITIVE = frozenset({"uec_balance", "player_name", "contract_id", "shard_id", "shard_name",
+                       "title", "giver_name", "text",
+                       "game_time_unix_ms", "universe_time_unix_ms", "ends_at_unix_ms"})
+# full JSON paths that are private: the CL 13461600 vehicle display name may be a player-chosen ship name
+SENSITIVE_PATHS = frozenset({"vehicle.state.name"})
 
 SCALAR = {1: "double", 2: "float", 3: "int64", 4: "uint64", 5: "int32", 6: "fixed64", 7: "fixed32", 8: "bool",
           9: "string", 12: "bytes", 13: "uint32", 15: "sfixed32", 16: "sfixed64", 17: "sint32", 18: "sint64"}
 
 
 def load_descriptors():
+    proto = schema.resolve()
     with tempfile.TemporaryDirectory() as td:
         out = pathlib.Path(td) / "set.pb"
-        protos = [p.relative_to(PROTO).as_posix() for p in PROTO.rglob("*.proto")]
-        subprocess.run([sys.executable, "-m", "grpc_tools.protoc", f"-I{PROTO}", f"--descriptor_set_out={out}",
+        protos = [p.relative_to(proto).as_posix() for p in proto.rglob("*.proto")]
+        subprocess.run([sys.executable, "-m", "grpc_tools.protoc", f"-I{proto}", f"--descriptor_set_out={out}",
                         "--include_imports", *protos], check=True)
         fds = dpb.FileDescriptorSet.FromString(out.read_bytes())
     msgs, enums, services = {}, {}, []
@@ -166,6 +177,11 @@ def ftype(f):
     return SCALAR[f.type]
 
 
+def is_sensitive(path):
+    """path: dotted JSON path as observe() builds it (list items as `[]`)."""
+    return path.rsplit(".", 1)[-1].removesuffix("[]") in SENSITIVE or path.replace("[]", "") in SENSITIVE_PATHS
+
+
 def observe(path):
     """path stats keyed by dotted snake_case JSON path (lists as [])."""
     st = collections.defaultdict(lambda: {"n": 0, "min": math.inf, "max": -math.inf, "vals": collections.Counter(), "sent": 0})
@@ -186,7 +202,7 @@ def observe(path):
         else:
             s = st[p]
             s["n"] += 1
-            if p.rsplit(".", 1)[-1].removesuffix("[]") in SENSITIVE:  # private values never reach the docs
+            if is_sensitive(p):  # private values never reach the docs
                 s["vals"]["<redacted>"] += 1
                 return
             if isinstance(o, (int, float)) and not isinstance(o, bool):
@@ -235,7 +251,8 @@ def fmt_obs(obs, path, f):
 
 
 def paths_by_message(msgs, root):
-    """Map message full name -> list of JSON paths where it occurs (walk from root)."""
+    """Map message full name -> list of JSON paths where it occurs (walk from root). A message reached
+    through a repeated field gets `[]` on that step, as observe() keys list items (`weapons.weapons[]`)."""
     out = collections.defaultdict(list)
 
     def go(mname, path, depth):
@@ -244,10 +261,18 @@ def paths_by_message(msgs, root):
             return
         for f in msgs[mname].field:
             if f.type == 11 and f.type_name in msgs:
-                go(f.type_name, f"{path}.{f.name}" if path else f.name, depth + 1)
+                sub = (f"{path}.{f.name}" if path else f.name) + ("[]" if f.label == 3 else "")
+                go(f.type_name, sub, depth + 1)
 
     go(root, "", 0)
     return out
+
+
+def observed_cell(obs, paths, f):
+    """Observed column for field f of a message that occurs at `paths` ("not seen" only when no path has data)."""
+    cells = list(dict.fromkeys(filter(None, (fmt_obs(obs, f"{p}.{f.name}" if p else f.name, f) for p in paths))))
+    seen = [c for c in cells if c != "not seen"]
+    return " · ".join(seen or cells)
 
 
 def anchor(name):
@@ -257,6 +282,7 @@ def anchor(name):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--recording")
+    ap.add_argument("--label", default="PTU 5.0, Perseus flight", help="what the recording covers, for the header line")
     ap.add_argument("--out", default=str(ROOT / "docs/telemetry/api-reference.md"))
     a = ap.parse_args()
 
@@ -270,7 +296,7 @@ def main():
           "> Narrative spec (transport, enabling, semantics): [api-spec.md](api-spec.md).", ""]
     if obs:
         L += [f"Observed column: {obs['frames']} frames over {obs['span']:.0f} s from "
-              f"`{pathlib.Path(a.recording).name}` (PTU 5.0, Perseus flight). Evidence, not contract.", ""]
+              f"`{pathlib.Path(a.recording).name}` ({a.label}). Evidence, not contract.", ""]
     files = ", ".join(f"`{f.name}`" for f in fds.file)
     L += [f"Package `{PKG}` · files {files}", ""]
 
@@ -303,7 +329,7 @@ def main():
             note = NOTES.get((name.split(".")[-1], f.name), "").replace("|", "\\|")
             row = f"| {f.number} | `{f.name}` | {tl} | {label} | {note} |"
             if obs:
-                ob = " · ".join(dict.fromkeys(filter(None, (fmt_obs(obs, f"{p}.{f.name}" if p else f.name, f) for p in where.get(full, [])))))
+                ob = observed_cell(obs, where.get(full, []), f)
                 row += f" {ob or '—'} |"
             L.append(row)
         nums = sorted(f.number for f in m.field)
@@ -322,4 +348,5 @@ def main():
     print(f"wrote {a.out}: {len(msgs)} messages, {len(enums)} enums, {sum(len(s.method) for s in services)} rpcs")
 
 
-main()
+if __name__ == "__main__":
+    main()

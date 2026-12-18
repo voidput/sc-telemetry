@@ -490,6 +490,8 @@ class AlertEngine:
             self.quantum_seen = False
             self.face_shares = None
 
+    active_now: set = set()   # ids of frame rules whose condition holds right now
+
     def rebaseline(self, now: float):
         self.settle_until = now + float(self.settings.get("settle_s", 1.5))
         for s in self.state.values():
@@ -505,6 +507,21 @@ class AlertEngine:
             cur, mx = clean(ox.get("current")), clean(ox.get("max"))
             if isinstance(cur, float):
                 d["oxygen"] = cur / mx if isinstance(mx, float) and mx > 0 else cur
+        for name in ("hunger", "thirst"):                  # 1 = full; an unset gauge (max 0) is no value
+            g = vit.get(name)
+            if isinstance(g, dict):
+                cur, mx = clean(g.get("current")), clean(g.get("max"))
+                if isinstance(cur, float) and isinstance(mx, float) and mx > 0:
+                    d[name] = max(0.0, min(1.0, cur / mx))
+        cms = (frame.get("weapons") or {}).get("countermeasures")
+        if isinstance(cms, list):                          # keyed by type: only types the frame lists get a count
+            for c in cms:
+                if not isinstance(c, dict) or not isinstance(c.get("type"), str):
+                    continue
+                n = clean(c.get("amount"))
+                for name, typ in (("decoys", "DECOY"), ("noise", "NOISE")):
+                    if isinstance(n, float) and enum_eq(c["type"], typ):
+                        d[name] = d.get(name, 0.0) + n
         vs = (frame.get("vehicle") or {}).get("state")
         if isinstance(vs, dict):
             q = clean(((vs.get("flight") or {}).get("instruments") or {}).get("quantum_fuel"))
@@ -571,6 +588,7 @@ class AlertEngine:
 
     def evaluate_frame(self, frame: dict | None, now: float, stale: bool = False) -> list[dict]:
         if not isinstance(frame, dict) or stale:
+            self.active_now = set()
             return []
         if now - self.last_eval < 1.0 / max(1, float(self.settings.get("max_eval_hz", 20))) - 1e-6:
             return []
@@ -589,6 +607,7 @@ class AlertEngine:
         derived = self.derive(frame)
         settling = now < self.settle_until
         out = []
+        holding = set()   # rules whose condition is true in this frame (fired or not): "still going on"
         for r in self.rules:
             if r["kind"] == "event":
                 continue
@@ -610,6 +629,8 @@ class AlertEngine:
             if guard is not True:
                 st.armed, st.pending = not active, None  # gated off: current state is the baseline
                 continue
+            if active:
+                holding.add(r["id"])
             if st.need_base or settling:
                 if entered and r.get("on_entry") and not settling:  # e.g. stepping out into vacuum
                     st.need_base = False
@@ -634,6 +655,7 @@ class AlertEngine:
                 continue  # still armed + pending: fires once the cooldown ends if the condition holds
             st.armed, st.pending, st.last_fire = False, None, now
             out.append(_alert(r, now, value))
+        self.active_now = holding
         self._apply_supersedes(out)
         return out
 
