@@ -1,10 +1,19 @@
 ---
 title: Changelog
 tags: [docs]
-updated: 2026-12-18
+updated: 2026-12-22
 ---
 
 # Changelog
+
+## 2026-12-22
+- StarOrg Codex lookup (`--codex`): blueprints the Codex store knows only by name now count as owned. They are matched by display name, read from the installed game's own `global.ini` (read-only) through the name key in the export, and the blueprint toasts this bridge has stored count the same way. `rewards.missing` lists display names when that file is readable, item classes otherwise. See [api-spec.md §8.8](telemetry/api-spec.md).
+- Game.log research (docs only): re-scanned 63 logs from 5.0.201 to 5.0.205 for kill, death and player-name lines. `<Actor Death>` is still absent; the `Emergency Services` toast is back on LIVE 5.0.205; nine logging cvars tried in `USER.cfg` were all rejected as not whitelisted. Written up in [telemetry/gamelog-catalog.md](telemetry/gamelog-catalog.md) and [telemetry/gamelog-signals.md](telemetry/gamelog-signals.md).
+
+## 2026-12-20
+- Default telemetry port is now `2942`, the game's own default (CIG's StarDeck source: `DEFAULT_PORT = 2942`, probing 2942–2945), in place of `50051`: the bridge's fallback address (`DEFAULT_GRPC`), `scripts/telemetry_probe.py --addr`, and the setup steps in the README, [install.md](install.md) and [api-spec.md](telemetry/api-spec.md). The bridge still prefers the address in Game.log. Dated test notes keep `50051`, the port used then.
+- Missions: each `recent[]` row of `GET /api/missions` now carries `blueprints`, the names of blueprints received within 60 s after that run completed (matched by time; the log does not link them).
+- Game.log signals: new event `REFINERY_DONE {count, text}` when the game's HUD says refinery work is ready to collect at a station, and a default alert `refinery_done` (info toast, tone, "Refinery order ready"). The log names the station only.
 
 ## 2026-12-18
 - Alerts: `radiation` fires at a rate of 0.3 or more (was any value above 0), new `radiation_critical` at 0.7; new `body_cold` / `body_cold_critical` (35.0 / 34.0 °C) and `body_hot` / `body_hot_critical` (39.0 / 40.0 °C); `quantum_low` at 20 % (was 15 %). The numbers follow the colour bands of the game's own Stream Deck plugin.

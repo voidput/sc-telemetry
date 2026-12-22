@@ -387,6 +387,21 @@ def classify_zone(text: str) -> dict | None:
     return out
 
 
+# "A Refinery Work Order has been Completed at <station>" (seen on LIVE 4.x). The counted plural
+# ("3 Refinery Work Orders have been Completed at ...") is a guess from the wording: not seen in a log yet.
+_REFINERY = re.compile(r"^(?:an?|(?P<n>\d{1,3})) refinery work orders? ha(?:s|ve) been completed at (?P<place>.{2,80})$",
+                       re.I)
+
+
+def classify_refinery(text: str) -> dict | None:
+    """HUD notification text -> {"count", "place"} when it says refinery work is ready to collect, else
+    None. The game names the station, never the order: which one finished is not in the log."""
+    m = _REFINERY.match(re.sub(r"[\s:]+$", "", text or "").strip())
+    if not m:
+        return None
+    return {"count": int(m["n"] or 1), "place": m["place"].strip()}
+
+
 class SignalsState:
     """Folds parse_signal() events into per-session signal state. Thread-safe: the tailer applies lines
     in a worker thread while the event loop reads public() and feeds the telemetry vehicle."""
@@ -480,7 +495,8 @@ class SignalsState:
                  "detail": f"corpse nearby: {n} item{'s' if n != 1 else ''} (owner unknown)"}]
 
     def apply(self, ev: dict) -> list[dict]:
-        """-> immediate events (QT_ARRIVED, ZONE, VEHICLE_RELEASED, CORPSE_ITEMS of a finished burst).
+        """-> immediate events (QT_ARRIVED, ZONE, REFINERY_DONE, VEHICLE_RELEASED, CORPSE_ITEMS of a finished
+        burst).
         New ship sightings are queued for drain() (rate limit). Events never carry an entity id."""
         k, ts = ev["kind"], ev.get("ts")
         t = parse_ts(ts)
@@ -510,6 +526,11 @@ class SignalsState:
                     self.zone = {"kind": z["kind"], "text": z["text"], "since": self.zone["since"] if same else t}
                     if not same:
                         out.append({"type": "ZONE", "t": t, "kind": z["kind"], "text": z["text"], "detail": z["text"]})
+                elif r := classify_refinery(ev["text"]):
+                    n = r["count"]
+                    out.append({"type": "REFINERY_DONE", "t": t, "count": n, "text": r["place"],
+                                "detail": (f"{n} refinery work orders" if n > 1 else "Refinery work order")
+                                + " ready at " + r["place"]})
             elif k == "vehicle_released":
                 self.own_log = (ev["class"], ev["eid"])
                 self._stamp += 1

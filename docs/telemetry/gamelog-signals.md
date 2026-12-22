@@ -1,7 +1,7 @@
 ---
 title: Game.log signals beyond the telemetry API
 tags: [docs, telemetry]
-updated: 2026-11-21
+updated: 2026-12-22
 ---
 
 # Game.log signals beyond the telemetry API
@@ -24,7 +24,7 @@ updated: 2026-11-21
 | **Hangar / ATC / docking** | `Hangar Request Completed`, `<ATC_...>`, `<CSCItemDockingTube::OnSetTubeState>` | Hangar and docking flow. |
 
 ## Not found in this session
-- Kill and death attribution lines (attacker, victim, weapon): no player-vs-player combat happened. **To do:** re-scan after combat to see whether PTU 5.0 still logs `<Actor Death>` / `<Vehicle Destruction>`.
+- Kill and death attribution lines for on-foot combat (attacker, victim, weapon). **Re-scanned 2026-12-21** over 63 logs from 5.0.201 to 5.0.205 with ship combat and deaths in them: `<Actor Death>` never appears, and no `USER.cfg` cvar turns it on (all are rejected as not whitelisted). Ship kills are named by `<Vehicle Destroyed>`; your own death on foot shows only as the `Standby, Local Emergency Services Are En Route` HUD toast. Details: [gamelog-catalog.md](gamelog-catalog.md), section "Cvars do not open the gaps".
 - Crime stat or hostile flags.
 - Anything about your locked or selected target, contacts, radar returns, ping results or scan results.
 
@@ -36,6 +36,7 @@ The bridge's Game.log tailer (`sctelemetry/gamelog.py`: `parse_signal`, `classif
 - **Quantum arrivals.** `QT_ARRIVED {class, self}`; another ship's arrival also counts as a sighting.
 - **Zone.** Only zone notices count (`Entered/Entering/Leaving/Left ...` + Armistice / Monitored Space / Jurisdiction); hangar, injury and QT-calibration notices are ignored. `zone = {kind: armistice|monitored|ungoverned|jurisdiction|other, text, since}`; `armistice` is set by "Entering Armistice Zone" and cleared only by "Leaving Armistice Zone"; `jurisdiction` keeps the last jurisdiction name. Event `ZONE {kind, text}` when the text changes.
 - **Vehicle control.** `VEHICLE_RELEASED {class}`.
+- **Refinery.** `REFINERY_DONE {count, text}` from the HUD notice `A Refinery Work Order has been Completed at <station>` (`classify_refinery`). `text` is the station. The line names no order, and nothing is logged when an order is placed, so there is no countdown. The counted plural form is read too but has not been seen in a log. No state is kept: it is an event only.
 - **Death.** `CORPSE_ITEMS {count}`: corpse item lines within 5 s (log time) are one death; item names and ids are not kept.
 - **Reset.** All signal state resets on a new Game.log (rotation), `Log started`, and `SESSION_JOIN` / `SESSION_SHARD_CHANGE` / `SESSION_LEAVE`.
 - **Privacy.** Entity ids never leave `SignalsState`: snapshot, SSE, `/api/signals`, events and `--record` carry class names only. Tests use synthetic lines with fake ids (`tests/test_signals.py`).

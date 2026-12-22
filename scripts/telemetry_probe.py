@@ -1,7 +1,7 @@
 """Probe SC local GameTelemetryService.
 
 usage:
-  uv run python scripts/telemetry_probe.py [--addr 127.0.0.1:50051] [--tls] stream [--n 5]
+  uv run python scripts/telemetry_probe.py [--addr 127.0.0.1:2942] [--tls] stream [--n 5]
   uv run python scripts/telemetry_probe.py ... actions
 Uses the runtime-extracted schema (sctelemetry/schema.py); stubs cached in .tmp/gen.
 """
@@ -19,7 +19,7 @@ def load_stubs():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--addr", default="127.0.0.1:50051")
+    ap.add_argument("--addr", default="127.0.0.1:2942")
     ap.add_argument("--tls", action="store_true", help="TLS without verification of CA (uses system roots)")
     ap.add_argument("cmd", choices=["stream", "actions", "trigger"])
     ap.add_argument("--action", help="action_name for trigger")

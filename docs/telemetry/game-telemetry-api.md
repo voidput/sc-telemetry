@@ -1,7 +1,7 @@
 ---
 title: Star Citizen local Game Telemetry API (gRPC)
 tags: [docs, telemetry]
-updated: 2026-11-21
+updated: 2026-12-22
 ---
 
 # Star Citizen local Game Telemetry API (gRPC)
@@ -100,7 +100,7 @@ Each setting has three spellings: a CLI flag (`--kebab-case`), an env var (`UPPE
 | CLI flag | Env var | Help text in the exe |
 |---|---|---|
 | `--grpc-client-server-enabled` | `GRPC_CLIENT_SERVER_ENABLED` | "Boolean telling whether grpc services are hosted" |
-| `--grpc-client-server-port` | `GRPC_CLIENT_SERVER_PORT` | "Port the client-hosted gRPC server binds to, 1024 to 65535" (default not found) |
+| `--grpc-client-server-port` | `GRPC_CLIENT_SERVER_PORT` | "Port the client-hosted gRPC server binds to, 1024 to 65535" (default `2942`, from CIG's StarDeck source) |
 | `--grpc-client-server-external` | `GRPC_CLIENT_SERVER_EXTERNAL` | "Bind to 0.0.0.0 to accept connections from other computers, instead of 127.0.0.1 for this computer only" |
 | `--grpc-client-server-channel-args` | `GRPC_CLIENT_SERVER_CHANNEL_ARGS` | gRPC channel args |
 | `--server-game-telemetry-enabled` | `SERVER_GAME_TELEMETRY_ENABLED` | "Serve game telemetry on the local services server. Turning it on starts that server; turning it off stops it if telemetry started it." |
@@ -162,8 +162,8 @@ The audio-haptic band data does not appear in the `TelemetryStream` schema, so i
 
 ## Unknowns / next checks
 
-- Default port, and whether the env var route actually works. To find out, relaunch PTU with the env block above and grep `Game.log` for `Local services server`.
-- Whether gRPC server reflection is on (`grpcurl -plaintext 127.0.0.1:50051 list`). Without reflection, pass `-import-path proto -proto sc/game/telemetry/v1/api.proto`.
+- ~~Default port~~: answered 2026-12-20, it is `2942` (CIG's StarDeck source, `crates/sc-streamdeck/src/settings.rs` `DEFAULT_PORT`). The env var route works (Test 2).
+- Whether gRPC server reflection is on (`grpcurl -plaintext 127.0.0.1:2942 list`). Without reflection, pass `-import-path proto -proto sc/game/telemetry/v1/api.proto`.
 - Whether the transport is plaintext or TLS.
 - The contents of the trigger allowlist (`ListTriggerableActions`).
 - Unexplained listener: TCP `0.0.0.0:31318` is owned by `StarCitizen.exe` in a session where telemetry is off. It accepts connections but stays silent for raw, HTTP/1.1, h2c, TLS and WebSocket probes. It is probably unrelated.

@@ -6,7 +6,7 @@ sc-telemetry is a local tool. It talks to an **undocumented, unauthenticated** g
 
 | Component | Default | Exposure |
 |---|---|---|
-| Game's `GameTelemetryService` (gRPC) | `127.0.0.1:<GRPC_CLIENT_SERVER_PORT>` | **No TLS, no authentication.** Any local process can read your state and, if `server.game.telemetry.trigger.actions.enabled = 1`, press allowlisted game inputs. |
+| Game's `GameTelemetryService` (gRPC) | `127.0.0.1:<GRPC_CLIENT_SERVER_PORT>` (default `2942`) | **No TLS.** Builds before 5.0.203 have no authentication; later ones ask for the telemetry passphrase (Options > Comms), which sits in a file any local process can read. Any local process can read your state and, if `server.game.telemetry.trigger.actions.enabled = 1`, press allowlisted game inputs. |
 | sc-telemetry bridge (FastAPI, HTTP + SSE) | `127.0.0.1:8765` | **No TLS, no authentication.** Any local process can read the stream. |
 
 What the bridge does to limit this:

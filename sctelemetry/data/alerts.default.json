@@ -855,6 +855,19 @@
    "verified": true
   },
   {
+   "id": "refinery_done",
+   "description": "Game.log: a refinery work order is ready to collect (the game names the station, not the order)",
+   "kind": "event",
+   "event": "REFINERY_DONE",
+   "severity": "info",
+   "scope": "any",
+   "cooldown_s": 5,
+   "message": "{detail}",
+   "speech": "Refinery order ready",
+   "sound": "info",
+   "verified": false
+  },
+  {
    "id": "session_join",
    "description": "Game.log: joined a shard / shard changed (toast only)",
    "kind": "event",

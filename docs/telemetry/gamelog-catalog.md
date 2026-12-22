@@ -1,7 +1,7 @@
 ---
 title: Game.log event catalog
 tags: [docs, telemetry]
-updated: 2026-11-21
+updated: 2026-12-22
 ---
 
 # Game.log event catalog
@@ -148,7 +148,7 @@ There is no shared id across these lines. Correlate by time window and by local 
 | HUD `Fined <n> UEC: ` | Fine | amount | 7 / 7 | to 4.10.201 | High in 4.x |
 | HUD `<Severity> Injury Detected - <Head\|Torso\|Left arm\|Right arm\|Left leg\|Right leg> - Tier <1-3> Treatment Required : ` | Injury | severity (Minor, Moderate, Severe), body part, tier | 92 / 22 | 12545750 to 12913470, and 1 in 5.0.202. None in 4.10.200 or 4.10.201. | High where present |
 | `<MED BED HEAL> Actor: <player> (...) \| [CEntityComponentMedBed::HandleComponentEvent:<n>] \| -> Perform surgery event Success, med bed name: <bed_class>, vehicle name: <vehicle\|none>, head: <bool> torso: <bool> leftArm: <bool> rightArm: <bool> leftLeg: <bool> rightLeg: <bool>` | Med bed treatment | bed class, ship med bay, healed parts | about 16 / 9 | to 4.10.197 | Gone after 4.10.197 |
-| HUD `Standby, Local Emergency Services Are En Route: ` | You died and a respawn is pending | none | 92 / 71 | to 4.10.201. One 5.0 death happened without it. | 4.x only |
+| HUD `Standby, Local Emergency Services Are En Route: ` | You died and a respawn is pending | none | 92 / 71 | to 4.10.201, and again on LIVE 5.0.205 (seen 2026-12-22 on a Backspace suicide on foot: the toast was the only line the death produced). One earlier 5.0 PTU death happened without it. | Medium. Own death only; no cause, no names. |
 | `<Adding non kept item [CSCActorCorpseUtils::PopulateItemPortForItemRecoveryEntitlement]> Item '<item_class>_<id> - Class(<item_class>) ...', Recorded data is: Port Name '<port>', Class GUID: '<uuid>'[, KeptId: '<id>']` | **Your corpse loadout** at death. A burst is about 34 lines in one second and always includes `Body_ItemPort` and `mobiglas_attach`. | port → item class | 49.7k lines, about 950 bursts | all | **The only own-death signal in every build** **Caveat (verified 2026-11-21):** no owner in the line, so a burst also fires for other players' corpses near you; it is not an own-death signal. |
 | `[CSessionManager::OnClientSpawned] Spawned!` | First in a file: login. Later ones: respawns. | none | 1,279 / 279 | all | High |
 | `<AttachmentReceived> Player[<player>] Attachment[uba_prison_<piece>_...] ... Port[...]` plus `<RequestLocationInventory> ... Location[PrisonMine_<loc>]` | Prison spawn | prison location class | 132 / 24 attachments, 24 / 18 locations | 4.10.193 to 4.10.201 | High in 4.x |
@@ -217,6 +217,7 @@ All single-line `<SHUDEvent_OnNotification>` toasts with no mission id.
 | `Entered <Name> Jurisdiction: ` | Jurisdiction change (`UEE`, `Ungoverned`, `Rough & Ready`, `Crusader Industries`, `People's Alliance`, `microTech`, `ArcCorp`, `Hurston Dynamics`, `Klescher Rehabilitation`, ...) | 1,547 / 245 | all, 5.0 included. Implemented in the zone classifier. `Journal Entry Added: Jurisdiction: <Name>` (36 lines) is a different toast. |
 | `Entered Monitored Space: ` / `Exited Monitored Space: ` | Comm-array coverage | 766 / 204 and 253 / 97 | all |
 | `Entering Private Property: ` / `Leaving Private Property: ` | Private land claim or base | 128 / 59 and 93 / 50 | 12572603 to 5.0.201 |
+| `A Refinery Work Order has been Completed at <station>: ` | Refinery work is ready to collect. Names the station, never the order; often logged only at login. A counted plural (`<n> Refinery Work Orders have been Completed at ...`) is guessed from the wording and not seen yet. | not counted | LIVE 4.x. Implemented (`classify_refinery`, event `REFINERY_DONE`). |
 | `Joined hangar queue.` | Waiting for a hangar | 19 / 17 | all channels |
 | `RSI Disc. <Category> Tier <n> Reward`, `Orison Relief Rewards - Tier <n>` | Event reward tier reached | 60 / 9 | 12660092, 12881860 |
 | `Downloading` | Data download (mission or event) | 12 / 5 | 12660092 to 12913470 |
@@ -454,7 +455,7 @@ header (Build, Branch) → InitiateLogin → login response (handle) → LoginCo
 | Shops | two stacks (`ShopUIProvider`, `ShoppingProvider`) | `ShopUIProvider` only, plus `<ShopBackend> ... [Legacy]`. Expect new templates. |
 | Server stats | none | `<Population Manager Stats>`, `<GameTelemetry> Client connected` |
 | QT | | new `QT arrive outside zone`, `CMapDisplayStarMap::PopulateQuantumPath/CancelQuantumRoute` |
-| Death | `Emergency Services` toast | not seen (one death without it) |
+| Death | `Emergency Services` toast | missing in one PTU death; present on LIVE 5.0.205 (2026-12-22) |
 | Mission lines | all tags | 13189690: identical formats (one `CommsNotifications` send line). 13248297: **zero mission lines**, so no evidence. `<GenerateLocationProperty>` is absent from both 5.0 builds. |
 | PTU-only tags | | `<Carryable PickUp Request>` 16 / 3, `<InstanceEligibilityIgnoreRequested>` 13 / 12, `<CEntityComponentMissionBoardUIProvider::GetUserPtr>` 12 / 2, `<OnInstancedJourneyBegin>` 5 / 2 |
 | Not seen in 5.0 (may be inactivity) | Crime, CrimeStat, Fined, MED BED HEAL, prison, restricted area, party notifications, blueprint toasts, `Boundary Violation`, `Cannot Align`, `CheckAutoDockingRequirmentsMet` | |
@@ -496,7 +497,7 @@ Tagged noise is about 29% of lines; untagged lines are another 64%.
 | Vehicles | Seat-enter event; engine, power or gear state; fuel levels; refuel, repair or rearm; ATC request and grant; pad or hangar number; claim timers |
 | Travel | QT spool progress, abort, interdiction; display names for QT destination codes (only mission locations get display names, via `GenerateLocationProperty` in 4.x, and its codes do not match QT codes); **jump-point transit or system-change event** (infer from the route start location and jurisdiction toasts); elevator or tram names and destinations |
 | Missions | Payout and split; reputation gained; time limit; failure reason; progress counts; target or cargo detail; which party member finished an objective. Giver, organisation and mission type **are** logged by `<CommsNotifications>` in 12545750 to 13165946 (plus one line in 13189690), not in 13220821 or 13248297. Location display names **are** logged by `<GenerateLocationProperty>` in 12545750 to 13220821, not in PTU 5.0. |
-| Economy | aUEC wallet balance or delta; commodity names on trade lines; refinery jobs; crafting; mining yield; salvage amounts; cargo manifest; stock levels |
+| Economy | aUEC wallet balance or delta; commodity names on trade lines; refinery jobs (which order, material, yield, time left: only the "completed at <station>" toast is logged, see [Zone and other HUD toasts](#zone-and-other-hud-toasts)); crafting; mining yield; salvage amounts; cargo manifest; stock levels |
 | Social | Chat text; friend presence; a party roster snapshot (it must be built from join and leave toasts); invites received; member location or status |
 | Server | Ping, latency, player count (4.x); server recovery or reconnect events; crash reason |
 | World | Weather and hazards; server-event state (only instance names and contract or journal titles hint at it); achievements; org data |
@@ -514,6 +515,24 @@ Every field below must be reduced or dropped inside the tailer before anything r
 | File header | `Executable:` (install path, can contain the OS username), `Host CPU:` | Read `Build` and `Branch` only; never emit or record the header. |
 | Coordinates | `FatalCollision` (`Pos:`), `Boundary Violation` (`pos` and `vel`), objective marker DataBank lines (`ZonePos`), QT-not-idle | Drop. |
 | Shop, kiosk and item GUIDs | shop lines | Drop after the join. |
+
+### Cvars do not open the gaps (tested 2026-12-22, LIVE 5.0.205)
+
+`<Actor Death>` (`CActor::Kill: '<victim>' [<id>] in zone '<zone>' killed by '<killer>' [<id>] using '<weapon>' [Class <c>] with damage type '<t>' from direction ..., At Position ..., Killer Position ...`) is still a format string in `StarCitizen.exe`, but it appears in **none** of the 452 logs on disk (4.10.193 to 5.0.205). The 63 files from 5.0.201 to 5.0.205 were re-scanned on 2026-12-21: 266 `<Vehicle Destroyed>`, 15 `<[ActorState] Dead>` and 3 `<FatalCollision>` lines, all in the formats listed above.
+
+Nine logging cvars named in the exe were put in `USER.cfg`. The game rejected every one at startup with `[CVARS]: [CHANGED] CXConsole::LoadConfigVar(): variable [<name>] is marked [Not Whitelisted] with a value of [<current>]; config file attempting to change to [<new>] - IGNORING`. That line is the test for any other cvar: add it, start the game, search the log for its name. The line also shows the value the game is running with.
+
+| Cvar | Help text in the exe | Value on LIVE |
+|---|---|---|
+| `g_combatLogging.allowLogging` | "Globally allows or disallows logging. You should have this in your user.cfg ..." | 0 |
+| `g_combatLogging.recordingMode` | "Sets mode for combat logging. 0 / RAW, 1 - TacView" (console commands `StartRecording`, `StopRecording`, `CheckRecordingStatus`) | 1 |
+| `pl_corpse.debugLog` | "Enable verbose corpse cigTrace logging (0=off, 1=local, 2=all, <names>)" | 2 (already on: this is the corpse burst) |
+| `g_LogDamage` | "Log all damage being taken" | 0 |
+| `g_hitInfo.log` | "If 1, trace all hit flow across various systems." | 0 |
+| `g_gameRules.damagehandling.log` | "Enable/Disable logging for GameRulesSCDamageHandling" | 0 |
+| `ph_hostilityComposite_HitLogging_enabled` | "Enables EntityComponentHostilityComposite OnHandleHit Logging" | 1 (no matching lines in the client log) |
+| `log_Verbosity` | 0 to 4 | 0 |
+| `log_WriteToFileVerbosity` | 0 to 4 | -2 |
 
 ## Open questions
 

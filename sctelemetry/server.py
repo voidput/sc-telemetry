@@ -2,7 +2,7 @@
 TriggerGameAction (POST /api/trigger). --mock/--replay use a fake trigger backend.
 
 usage:
-  uv run python -m sctelemetry.server [--grpc 127.0.0.1:50051] [--port 8765] [--mock] [--record]
+  uv run python -m sctelemetry.server [--grpc 127.0.0.1:2942] [--port 8765] [--mock] [--record]
   uv run python -m sctelemetry.server --replay .tmp/recordings/X.jsonl [--replay-speed 1.0]
 session context (shard/region/system) comes from Game.log: --game-log PATH | --channel PTU [--sc-dir DIR]
 | --no-game-log. --mock uses a synthetic session; --replay reads Game.log only with --game-log.
@@ -422,7 +422,7 @@ def signals_recorder(rec):
     return rec_signals
 
 
-DEFAULT_GRPC = "127.0.0.1:50051"
+DEFAULT_GRPC = "127.0.0.1:2942"   # the game's own default (StarDeck source: DEFAULT_PORT)
 
 
 def grpc_target() -> str:
@@ -757,6 +757,8 @@ async def lifespan(app):
         if binary:
             hub.codex = codex.Codex(CFG.channel, sc_dir=CFG.sc_dir, binary=binary)
             hub.codex.on_gamedata = lambda c: codex_fill_cooldowns(hub.missions, c)
+            # Blueprints this bridge saw arrive (toasts) are owned at once, before the Codex store learns of them.
+            hub.codex.names_source = lambda: [b.get("name") for b in hub.missions.store.blueprints]
             tasks.append(asyncio.create_task(_guard("codex", hub.codex.run(), status=False)))
         else:
             print("[codex] --codex: no starorg-codex command on PATH; lookup off", file=sys.stderr, flush=True)

@@ -1,7 +1,7 @@
 ---
 title: Triggerable actions allowlist (PTU 5.0)
 tags: [docs, telemetry]
-updated: 2026-12-18
+updated: 2026-12-22
 ---
 
 # Triggerable actions allowlist (PTU 5.0)
@@ -328,7 +328,7 @@ All 9 door and port actions return `TRIGGER_GAME_ACTION_STATUS_FAILED`, every ti
 > **Title:** [5.0 PTU] Local Game Telemetry `TriggerGameAction`: door and port actions always return FAILED (keyboard binding works)
 >
 > **Steps:**
-> 1. Enable local game telemetry with `GRPC_CLIENT_SERVER_ENABLED=1`, `GRPC_CLIENT_SERVER_PORT=50051` and USER.cfg `server.game.telemetry.enabled = 1` + `server.game.telemetry.trigger.actions.enabled = 1`.
+> 1. Enable local game telemetry with `GRPC_CLIENT_SERVER_ENABLED=1`, `GRPC_CLIENT_SERVER_PORT=2942` and USER.cfg `server.game.telemetry.enabled = 1` + `server.game.telemetry.trigger.actions.enabled = 1`.
 > 2. Sit in the pilot seat of an RSI Perseus.
 > 3. Call `sc.game.telemetry.v1.GameTelemetryService/TriggerGameAction` with `action_name = v_open_all_doors` (also close, toggle, lock, unlock and the port variants).
 >

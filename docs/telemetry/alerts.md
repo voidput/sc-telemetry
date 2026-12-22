@@ -1,7 +1,7 @@
 ---
 title: "Alerts: toasts, sounds and spoken callouts"
 tags: [docs, telemetry]
-updated: 2026-12-18
+updated: 2026-12-22
 ---
 
 # Alerts: toasts, sounds and spoken callouts
@@ -158,6 +158,7 @@ A cooldown never drops an alert. If the condition still holds when the cooldown 
 | ping_high | `game.debug.network.ping_ms` ≥ 200 for 5 s while in game, re-arm < 150 | warn | "High ping" | **unverified** |
 | packet_loss | `game.debug.network.packet_loss_percent` ≥ 2 for 5 s while in game, re-arm < 1 | warn | "Packet loss" | **unverified**. No rule for `server.hitch_count`: the engine has no "counter went up" kind |
 | leaving_armistice | ZONE event "Leaving … Armistice" | info | "Leaving armistice" | verified (Game.log) |
+| refinery_done | REFINERY_DONE event | info | "Refinery work order ready at …" | unverified (seen in Game.log, not yet heard in play) |
 | session_join | SESSION_JOIN / SESSION_SHARD_CHANGE | info | none, no sound | toast only |
 | qt_arrived | QT_ARRIVED with `self: true` | info | "Arrived" | verified (Game.log) |
 | corpse | CORPSE_ITEMS | crit | "Corpse marked" | **unverified** as a death signal |
