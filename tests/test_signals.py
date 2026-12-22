@@ -206,6 +206,26 @@ def test_zone_state_and_events():
     assert not p["armistice"] and p["zone"]["kind"] == "other" and p["jurisdiction"] == "People's Alliance"
 
 
+def test_refinery_done_event():
+    st = gl.SignalsState()
+    evs = feed(st, [hud("A Refinery Work Order has been Completed at Test Station One", 0),
+                    hud("3 Refinery Work Orders have been Completed at Test Station Two", 5),
+                    hud("Refinery Work Order Created", 6), hud("Hangar Request Completed", 7)])
+    assert [(e["type"], e["count"], e["text"]) for e in evs] == [
+        ("REFINERY_DONE", 1, "Test Station One"), ("REFINERY_DONE", 3, "Test Station Two")]
+    assert evs[0]["detail"] == "Refinery work order ready at Test Station One"
+    assert evs[1]["detail"] == "3 refinery work orders ready at Test Station Two"
+    assert evs[0]["t"] == gl.parse_ts("2026-01-01T10:00:00.000Z")
+    assert st.public()["zone"] is None and not leaks(evs)  # not a zone notice
+
+
+def test_classify_refinery_rejects_other_text():
+    assert gl.classify_refinery("A Refinery Work Order has been Completed at X1: ") == {"count": 1, "place": "X1"}
+    for text in ("", None, "Refinery", "A Refinery Work Order has been Completed at ",
+                 "Entered Monitored Space", "A Refinery Work Order has been Completed at " + "x" * 81):
+        assert gl.classify_refinery(text) is None
+
+
 def test_corpse_items_aggregated_without_names():
     st = gl.SignalsState()
     lines = [corpse("body_01", 0), corpse("rsi_undersuit_01", 0), corpse("gmni_sniper_01", 1)]

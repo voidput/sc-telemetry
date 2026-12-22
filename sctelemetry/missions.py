@@ -1106,6 +1106,10 @@ class MissionsState:
                            "expires": self._expires(m)})
         tracked = self._overlay_tracked(active, frame)
         bps = self.session_blueprints
+        paid: dict[str, list[str]] = {}          # run key -> blueprints received right after it completed
+        for b in self.store.blueprints:
+            if b.get("key") and b.get("name") and b["name"] not in paid.setdefault(b["key"], []):
+                paid[b["key"]].append(b["name"])
         return {
             "available": True, "now": round(now, 3),
             "source": {"gamelog": True, "grpc": frame is not None,
@@ -1132,7 +1136,7 @@ class MissionsState:
                         "accepted": r.get("accepted"), "ended": r["ended"], "dur_s": r.get("dur_s"),
                         "result": r["result"], "shard": r.get("end_shard") or r.get("shard"),
                         "shard_short": gamelog.parse_shard(r.get("end_shard") or r.get("shard"))["shard_short"],
-                        "shared": bool(r.get("shared")),
+                        "shared": bool(r.get("shared")), "blueprints": paid.get(r["key"], []),
                         "auec": r.get("auec")} for r in reversed(runs[-RECENT_CAP:])],
             "blueprints": {"session": [{"name": b["name"], "t": b["t"],
                                         "contract": (self.store.runs.get(b.get("key") or "") or {}).get("contract")}

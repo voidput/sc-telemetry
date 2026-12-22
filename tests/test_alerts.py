@@ -535,6 +535,14 @@ def test_default_server_debug_rules():
     assert out == [(11.5, "ping_high")]
 
 
+def test_default_refinery_done_toast():
+    cfg, _ = A.load_config(None)
+    e = A.AlertEngine(cfg)
+    got = e.evaluate_event({"type": "REFINERY_DONE", "t": 100.0, "count": 1, "text": "Test Station One",
+                            "detail": "Refinery work order ready at Test Station One"}, 100)
+    assert [(a["rule"], a["text"]) for a in got] == [("refinery_done", "Refinery work order ready at Test Station One")]
+
+
 def test_default_quantum_low_at_twenty_percent():
     cfg, _ = A.load_config(None)
     q = next(r for r in cfg["rules"] if r["id"] == "quantum_low")

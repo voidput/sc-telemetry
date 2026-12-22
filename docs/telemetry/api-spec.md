@@ -1,7 +1,7 @@
 ---
 title: Game Telemetry API specification (SC client, PTU 5.0)
 tags: [docs, telemetry]
-updated: 2026-12-18
+updated: 2026-12-22
 ---
 
 # Game Telemetry API specification (SC client, PTU 5.0)
@@ -19,10 +19,10 @@ updated: 2026-12-18
 | | |
 |---|---|
 | Protocol | gRPC over HTTP/2 |
-| Transport security | **None** (plaintext). The log shows `Endpoint '127.0.0.1:50051' Secured: False`. |
+| Transport security | **None** (plaintext). The log shows `Endpoint '127.0.0.1:2942' Secured: False`. |
 | Authentication | **Passphrase** on CL 13461600 (PTU 5.0.205): every call sends gRPC metadata `authorization: Bearer <passphrase>`. The passphrase is not in the `.proto`; see §2 and §6. CL 13248297 and LIVE 4.10 have no authentication. |
 | Default bind | `127.0.0.1:<port>`, loopback only. `0.0.0.0` when `grpc-client-server-external=true`. |
-| Port | Set with `GRPC_CLIENT_SERVER_PORT` (1024–65535). The default is unknown, so always set it. |
+| Port | Set with `GRPC_CLIENT_SERVER_PORT` (1024–65535). The default is `2942` (the game's own default, per CIG's StarDeck source, `DEFAULT_PORT`; its capture tool probes 2942–2945). |
 | Package / service | `sc.game.telemetry.v1.GameTelemetryService` |
 | Schema | `sc/game/telemetry/v1/{api,types}.proto` (proto3). It is extracted at runtime from the `FileDescriptorProto`s embedded in the user's `StarCitizen.exe` and cached per build (`sctelemetry/schema.py`). It is not committed. |
 | Reflection | Not verified. Use the local `.proto` files. |
@@ -64,7 +64,7 @@ The settings come from the engine's "startup settings" system. Its sources are `
 | `server.game.telemetry.test.data` | untested | Sends synthetic data instead of real game state |
 | `server.game.telemetry.generate.without.clients` | untested | Generates frames even when no client is connected |
 | `server.game.telemetry.passphrase` | untested (CL 13461600) | Passphrase clients send as `authorization: Bearer <passphrase>`, up to 128 characters. When it is empty while telemetry is on, the game generates one and saves it in the profile. A 5.0.205 `Game.log` did not list it under Startup Settings although USER.cfg set it, so the profile value may be the one that counts. |
-| `server.game.telemetry.debug.displayinfo` / `--server-game-telemetry-debug-displayinfo` / `SERVER_GAME_TELEMETRY_DEBUG_DISPLAYINFO` | untested (CL 13461600) | Expected to fill `GameFrame.debug` (fps, frame times, ping, server fps, shard). Not seen in a frame yet. |
+| `server.game.telemetry.debug.displayinfo` / `--server-game-telemetry-debug-displayinfo` / `SERVER_GAME_TELEMETRY_DEBUG_DISPLAYINFO` | **User CFG ✔** (CL 13468618) | Fills `GameFrame.debug`. **User CFG ✔** on LIVE 5.0.205.33738 (CL 13468618, 2026-12-18): at the main menu the block carries `fps`, `frame_time_ms`, `main_thread_ms`, `render_thread_ms`, `gpu_ms`, `universe_time_unix_ms` and `shard_id`; `vram`, `network`, `server` and `shard_name` were absent there (not yet checked in the universe). |
 | `grpc.client.server.channel.args` / `--grpc-client-server-channel-args` | untested (CL 13461600) | gRPC channel arguments; purpose not tested |
 
 **In-game Options (CL 13461600).** The exe has Options entries for Game Telemetry: enabled, trigger actions, debug info, passphrase and a Regenerate passphrase button (`@pause_OptionsGameTelemetry*`). The profile file `<CHANNEL>/user/client/0/Profiles/default/attributes.xml` stores `GameTelemetryEnabled`, `GameTelemetryTriggerActions` and `GameTelemetryPassphrase`. The bridge reads the passphrase from that file, then from USER.cfg, unless `--grpc-passphrase` / `$SCTELEMETRY_GRPC_PASSPHRASE` is given (`sctelemetry/server.py` `profile_passphrase`). It never logs or serves it.
@@ -72,7 +72,7 @@ The settings come from the engine's "startup settings" system. Its sources are `
 **Working setup, Windows:**
 ```powershell
 setx GRPC_CLIENT_SERVER_ENABLED 1
-setx GRPC_CLIENT_SERVER_PORT 50051
+setx GRPC_CLIENT_SERVER_PORT 2942
 # then quit the RSI Launcher completely (tray icon too) and start it again
 ```
 ```ini
@@ -86,7 +86,7 @@ server.game.telemetry.enabled = 1
 ```bash
 # in the script / launcher settings that start the RSI Launcher under Wine (e.g. the LUG sc-launch.sh)
 export GRPC_CLIENT_SERVER_ENABLED=1
-export GRPC_CLIENT_SERVER_PORT=50051
+export GRPC_CLIENT_SERVER_PORT=2942
 ```
 ```ini
 ; <WINEPREFIX>/drive_c/Program Files/Roberts Space Industries/StarCitizen/<CHANNEL>/USER.cfg
@@ -98,10 +98,10 @@ server.game.telemetry.enabled = 1
 **Expected `Game.log` lines:**
 ```
 [Env Var  ] GRPC_CLIENT_SERVER_ENABLED=true
-[Env Var  ] GRPC_CLIENT_SERVER_PORT=50051
+[Env Var  ] GRPC_CLIENT_SERVER_PORT=2942
 [User CFG ] server.game.telemetry.enabled=true
 <Register Service> Service 'sc.game.telemetry.v1.GameTelemetryService' registered
-<GRPC Server> ... [sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:50051 [Insecure]
+<GRPC Server> ... [sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:2942 [Insecure]
 <GameTelemetry> Using the local services server started at launch
 <GameTelemetry> Client connected (id=N total=N)
 ```
@@ -242,11 +242,11 @@ uv run python scripts/telemetry_probe.py actions
 ```bash
 grpcurl -plaintext -import-path proto -proto sc/game/telemetry/v1/api.proto \
   -H 'authorization: Bearer <passphrase>' \
-  127.0.0.1:50051 sc.game.telemetry.v1.GameTelemetryService/TelemetryStream
+  127.0.0.1:2942 sc.game.telemetry.v1.GameTelemetryService/TelemetryStream
 grpcurl -plaintext -import-path proto -proto sc/game/telemetry/v1/api.proto \
   -H 'authorization: Bearer <passphrase>' \
   -d '{"action_name":"<from ListTriggerableActions>"}' \
-  127.0.0.1:50051 sc.game.telemetry.v1.GameTelemetryService/TriggerGameAction
+  127.0.0.1:2942 sc.game.telemetry.v1.GameTelemetryService/TriggerGameAction
 ```
 
 **Minimal Python async client:**
@@ -257,7 +257,7 @@ api, apig, _ = stubs.load()
 AUTH = (("authorization", "Bearer <passphrase>"),)   # None on builds without a passphrase
 
 async def main():
-    async with grpc.aio.insecure_channel("127.0.0.1:50051") as ch:
+    async with grpc.aio.insecure_channel("127.0.0.1:2942") as ch:
         stub = apig.GameTelemetryServiceStub(ch)
         async for frame in stub.TelemetryStream(api.TelemetryStreamRequest(), metadata=AUTH):
             v = frame.actor.vitals
@@ -298,7 +298,7 @@ To compare two builds directly, run `diff -r .tmp/proto/<old-key> .tmp/proto/<ne
 
 ## 8. Bridge HTTP API (`sctelemetry.server`)
 
-The dashboard bridge (`uv run python -m sctelemetry.server`) turns the gRPC API into plain HTTP on `127.0.0.1:8765` by default. Modes: `--grpc HOST:PORT` (default `127.0.0.1:50051`, the live game), `--mock` (synthetic frames), `--replay FILE.jsonl` (loops a `--record` capture). In `--mock` and `--replay` modes every trigger goes to a **fake backend**, so nothing reaches the game.
+The dashboard bridge (`uv run python -m sctelemetry.server`) turns the gRPC API into plain HTTP on `127.0.0.1:8765` by default. Modes: `--grpc HOST:PORT` (default `127.0.0.1:2942`, the live game), `--mock` (synthetic frames), `--replay FILE.jsonl` (loops a `--record` capture). In `--mock` and `--replay` modes every trigger goes to a **fake backend**, so nothing reaches the game.
 
 | Endpoint | Method | Returns |
 |---|---|---|
@@ -474,6 +474,7 @@ Parsed from unofficial debug lines in the same Game.log (formats and caveats: [g
 | `NEARBY_SHIP` | `count`, `classes` (≤10), `class` (when `count` is 1) | first sighting of a ship entity; at most one event per second, a burst is one event with `detail` "N new ships: A, B, C…" |
 | `QT_ARRIVED` | `class`, `self` | a ship (or you) finished quantum travel in your bubble |
 | `ZONE` | `kind`, `text` | a zone HUD notice with a different text than the current one |
+| `REFINERY_DONE` | `count`, `text` (the station) | the HUD notice that refinery work is ready to collect; the game names the station, not the order, and often logs it only at login |
 | `VEHICLE_RELEASED` | `class` | you gave up control of a ship |
 | `CORPSE_ITEMS` | `count` | you died; number of recoverable items on the corpse |
 
@@ -567,7 +568,7 @@ Players named in Game.log (crew, party, nearby) plus an opt-in RSI org lookup. S
 | `server.health` | `level` (`ok`, `degraded`, `bad`, `unknown`), `score` 0–100, `reasons` (max 3, 60 chars), `inventory_fail_pct` and `inventory_requests` (last 5 min), `disconnects_1h`, `last_disconnect` `{t, code, reason}`, `server_fps` (gRPC debug only) | `Player Inventory Request Complete`, `Channel Disconnected`, `<Hub>` |
 | `active[]` | `key`, `title`, `type`, `giver`, `contract`, `accepted`, `shared`, `tracked`, `objective`, `objectives_done`, `objectives_total`, `blueprint` | accept toast, `CreateMarker`, `CommsNotifications`, `New Objective` toast, `ObjectiveUpserted` |
 | `cooldowns[]` | `key`, `contract`, `title`, `last_end`, `result`, `due`, `latest`, `basis` (`gamedata`, `config`, `observed`, `none`) | last end per contract |
-| `recent[]` | newest 20: `key`, `title`, `contract`, `accepted`, `ended`, `dur_s`, `result`, `shard`, `shard_short`, `shared`, `auec` | `EndMission` / `MissionEnded` |
+| `recent[]` | newest 20: `key`, `title`, `contract`, `accepted`, `ended`, `dur_s`, `result`, `shard`, `shard_short`, `shared`, `blueprints` (names received within 60 s after this run completed; a guess by time, the log does not link them), `auec` | `EndMission` / `MissionEnded` |
 | `blueprints` | `session[]` `{name, t, contract}`, `total_session`, `total_known` | `Received Blueprint` toast |
 | `earnings` | `session` `{runs, earned, rate_h, start}` or `null`, `today` `{runs, earned}`, `per_contract` `{typical, measured}` | wallet jumps (gRPC) |
 | `mode`, `vitals` | `mode`: `onfoot`, `eva`, `pilot`, `gunner`, `crew`, `seated` or `null`; `vitals` `{heart_rate, health, oxygen, temperature, hunger, thirst}` (hunger / thirst: 1 = full) (0..1 gauges, `null` when unset) | stream |
@@ -588,8 +589,8 @@ Players named in Game.log (crew, party, nearby) plus an opt-in RSI org lookup. S
 - **Health is a description, not a forecast.** It reports what the client logged: the share of failed inventory requests, dropped connections, the backend hub link. A long-run baseline of about 2% failed inventory requests is normal, so the score reacts from 5% with at least 8 requests in the window. Nothing in Game.log announces a server error (30k) before it happens.
 - **Payouts.** The log never states a reward. With a stream, a positive wallet jump between 5 s before and 120 s after a completed run is credited to the latest such run, once (an older run whose own jump was missed stays unmeasured). Only that delta is stored; the balance is not. Runs without a measurement count with the median measured for their contract. `earned` is `null` while no payout is known for any run in it, and `partial: true` marks a sum that leaves out completed runs of unknown value.
 - **History** lives in `.tmp/missions/<channel>/` (`runs.jsonl`, `shards.json`, `blueprints.jsonl`). `uv run python -m sctelemetry.missions import [--channel LIVE]` reads `logbackups/` and `Game.log` into it and can be repeated; `... status` prints the payload without the bridge.
-- **gRPC address.** Without `--grpc`, the bridge uses the address the game logs for `GameTelemetryService` (LIVE 4.10.201 picks its own port and ignores `GRPC_CLIENT_SERVER_PORT`), else `127.0.0.1:50051`.
-- **StarOrg Codex (opt-in, `--codex` / `$SCTELEMETRY_CODEX=1`, `sctelemetry/codex.py`).** Runs your local `starorg-codex` tool, read-only and without network: one GameData export per installed build into `.tmp/codex/<channel>/`, and the owned-blueprint list every 5 minutes. `active[]` and `cooldowns[]` rows of a contract that can reward blueprints gain `rewards` `{total, owned, missing: [names, max 6]}` and `blueprint: true`; `blueprints.codex` reports `{available, build, owned_total, contracts_with_blueprints, error}`. Ownership is matched by blueprint id; blueprints the Codex store knows only by name count as missing, and a missing one is named by its item class. With export schema 9 or later, mission rows also get `details`: `cooldown_min` and `respawn_min` (each `{min, max}` minutes, the game rolls within plus or minus the variation), `crime_stat` `{min, max}`, `min_standing` `{name, min_reputation}`, `reputation` (up to three `{faction, amount}` paid on success), `once_only`, `systems`, `item_rewards` (count). Fields the export lacks are left out. The same export gives contract timers (`basis: "codex"`) for contracts with no timer from the game-contracts dataset; dataset, packaged and user entries win.
+- **gRPC address.** Without `--grpc`, the bridge uses the address the game logs for `GameTelemetryService` (LIVE 4.10.201 picks its own port and ignores `GRPC_CLIENT_SERVER_PORT`), else `127.0.0.1:2942`.
+- **StarOrg Codex (opt-in, `--codex` / `$SCTELEMETRY_CODEX=1`, `sctelemetry/codex.py`).** Runs your local `starorg-codex` tool, read-only and without network: one GameData export per installed build into `.tmp/codex/<channel>/`, and the owned-blueprint list every 5 minutes. `active[]` and `cooldowns[]` rows of a contract that can reward blueprints gain `rewards` `{total, owned, missing: [names, max 6]}` and `blueprint: true`; `blueprints.codex` reports `{available, build, owned_total, contracts_with_blueprints, error}`. Ownership is matched by blueprint id first. Blueprints the Codex store knows only by name (the ones it read from Game.log have no id) are matched by display name: the export gives each blueprint's name key and the installed game's own `Data/Localization/english/global.ini` (read-only) gives the text; names are compared without a leading `[H]` / `[E-S3]` tag, in lower case. The `Received Blueprint` toasts this bridge has stored count the same way, so a blueprint earned a minute ago is owned at once. Missing ones are listed by that display name. Without a readable `global.ini`, name-only blueprints count as missing and a missing one is named by its item class. With export schema 9 or later, mission rows also get `details`: `cooldown_min` and `respawn_min` (each `{min, max}` minutes, the game rolls within plus or minus the variation), `crime_stat` `{min, max}`, `min_standing` `{name, min_reputation}`, `reputation` (up to three `{faction, amount}` paid on success), `once_only`, `systems`, `item_rewards` (count). Fields the export lacks are left out. The same export gives contract timers (`basis: "codex"`) for contracts with no timer from the game-contracts dataset; dataset, packaged and user entries win.
 
 ### 8.9 Added 2026-12-18: control states, context, sentinels, ETags, tracked contract
 

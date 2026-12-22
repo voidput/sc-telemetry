@@ -255,6 +255,15 @@ def test_log_restart_clears_active_but_not_history():
     assert pub["active"] == [] and pub["server"]["shard"] is None and len(pub["recent"]) == 1
 
 
+def test_recent_rows_name_blueprints_received_after_completion():
+    bp = lambda sec, name: [ts(sec) + f'[Notice] <SHUDEvent_OnNotification> Added notification "Received Blueprint: {name}: " '
+                            "[4] to queue. New queue size: 1, MissionId: [], ObjectiveId: [] [Team_X][Missions]"]
+    st = fold(ms.MissionsState(), join(0) + accept(10, M1) + end(70, M1) + bp(75, "Test Rifle") + bp(76, "Test Rifle")
+              + accept(80, M2) + end(100, M2, "Abandon") + bp(200, "Late Print"))
+    rows = {r["result"]: r["blueprints"] for r in st.public(now=BASE + 300)["recent"]}
+    assert rows == {"complete": ["Test Rifle"], "abandon": []}        # by time: 60 s after a completed run, once per name
+
+
 def test_mock_state_payload():
     pub = ms.mock_state().public()
     assert pub["available"] and pub["active"] and pub["cooldowns"] and pub["blueprints"]["total_session"] == 1

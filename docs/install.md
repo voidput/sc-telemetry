@@ -1,7 +1,7 @@
 ---
 title: Install and setup
 tags: [docs]
-updated: 2026-11-25
+updated: 2026-12-22
 ---
 
 # Install and setup
@@ -10,7 +10,7 @@ A step-by-step guide for Star Citizen players on **Windows** or **Linux** (Wine,
 
 The tool has two parts that run on the same PC as the game:
 
-1. **The game** hosts a small data service on your own machine (`127.0.0.1`, port `50051`). It is off by default. Step 3 turns it on.
+1. **The game** hosts a small data service on your own machine (`127.0.0.1`, port `2942`). It is off by default. Step 3 turns it on.
 2. **The bridge** (this project) reads that service and serves a dashboard to your browser at <http://127.0.0.1:8765>.
 
 Nothing is sent over the internet, except the optional org lookup (see [Optional extras](#6-optional-extras)).
@@ -88,7 +88,7 @@ This is the important part. The game needs **two environment variables** when it
 | Variable | Value | Meaning |
 |---|---|---|
 | `GRPC_CLIENT_SERVER_ENABLED` | `1` | Start the local data service |
-| `GRPC_CLIENT_SERVER_PORT` | `50051` | Port it listens on (the bridge expects 50051) |
+| `GRPC_CLIENT_SERVER_PORT` | `2942` | Port it listens on. `2942` is the game's default, and the one the bridge falls back to |
 
 Never set `GRPC_CLIENT_SERVER_EXTERNAL`: it would expose the service, which has no password, to your whole network.
 
@@ -100,7 +100,7 @@ Run once in PowerShell or Command Prompt (no administrator needed, saved for you
 
 ```powershell
 setx GRPC_CLIENT_SERVER_ENABLED 1
-setx GRPC_CLIENT_SERVER_PORT 50051
+setx GRPC_CLIENT_SERVER_PORT 2942
 ```
 
 Each line should print `SUCCESS: Specified value was saved.`
@@ -116,7 +116,7 @@ To check: open a **new** PowerShell window and run
 [Environment]::GetEnvironmentVariable("GRPC_CLIENT_SERVER_PORT", "User")
 ```
 
-It should print `1` and `50051`.
+It should print `1` and `2942`.
 
 #### Linux
 
@@ -126,18 +126,18 @@ Wine passes your Linux environment through to Windows programs, so the variables
 
   ```bash
   export GRPC_CLIENT_SERVER_ENABLED=1
-  export GRPC_CLIENT_SERVER_PORT=50051
+  export GRPC_CLIENT_SERVER_PORT=2942
   ```
 
 - **Lutris:** right-click Star Citizen → **Configure** → **System options** tab → **Environment variables** → add both names and values → **Save**.
 - **Steam (Proton):** game **Properties → Launch options**:
 
   ```
-  GRPC_CLIENT_SERVER_ENABLED=1 GRPC_CLIENT_SERVER_PORT=50051 %command%
+  GRPC_CLIENT_SERVER_ENABLED=1 GRPC_CLIENT_SERVER_PORT=2942 %command%
   ```
 
 - **Any other way:** start the launcher from a terminal with the variables in front, for example
-  `GRPC_CLIENT_SERVER_ENABLED=1 GRPC_CLIENT_SERVER_PORT=50051 WINEPREFIX="$HOME/Games/star-citizen" wine "C:\Program Files\Roberts Space Industries\RSI Launcher\RSI Launcher.exe"`
+  `GRPC_CLIENT_SERVER_ENABLED=1 GRPC_CLIENT_SERVER_PORT=2942 WINEPREFIX="$HOME/Games/star-citizen" wine "C:\Program Files\Roberts Space Industries\RSI Launcher\RSI Launcher.exe"`
 
 Then quit the launcher completely and start it again the way you just changed.
 
@@ -196,10 +196,10 @@ Working setup (the `...` parts vary):
 
 ```
 [Env Var  ] GRPC_CLIENT_SERVER_ENABLED=true
-[Env Var  ] GRPC_CLIENT_SERVER_PORT=50051
+[Env Var  ] GRPC_CLIENT_SERVER_PORT=2942
 [User CFG ] server.game.telemetry.enabled=true
 <Register Service> Service 'sc.game.telemetry.v1.GameTelemetryService' registered
-<GRPC Server> ... [sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:50051 [Insecure]
+<GRPC Server> ... [sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:2942 [Insecure]
 ```
 
 `Client connected` lines appear later, once the bridge is running.

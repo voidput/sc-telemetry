@@ -30,7 +30,7 @@ Unofficial client, documentation and live dashboard for **Star Citizen's local G
 Works on **Windows** and **Linux** (Wine / LUG Helper / Lutris / Steam Proton). The bridge runs on the same PC as the game. Both OSes are tested in CI; Windows has not yet been verified against a live game, so reports are welcome. **Step-by-step guide for players, with troubleshooting: [docs/install.md](docs/install.md).**
 
 1. **Install [uv](https://docs.astral.sh/uv/)** (it fetches Python 3.13 itself): Windows `winget install astral-sh.uv`, Linux `curl -LsSf https://astral.sh/uv/install.sh | sh`. Then `git clone https://github.com/voidput/sc-telemetry.git` (or download the [ZIP](https://github.com/voidput/sc-telemetry/archive/refs/heads/main.zip)) and open a terminal in the folder.
-2. **Set two environment variables for the game.** Windows: `setx GRPC_CLIENT_SERVER_ENABLED 1` and `setx GRPC_CLIENT_SERVER_PORT 50051`, then fully quit the RSI Launcher (tray icon too) and start it again; the game inherits them from the launcher. Linux: `export` both in the script or Lutris / Steam settings that start the launcher under Wine.
+2. **Set two environment variables for the game.** Windows: `setx GRPC_CLIENT_SERVER_ENABLED 1` and `setx GRPC_CLIENT_SERVER_PORT 2942`, then fully quit the RSI Launcher (tray icon too) and start it again; the game inherits them from the launcher. Linux: `export` both in the script or Lutris / Steam settings that start the launcher under Wine.
 3. **Add to `USER.cfg`** in your channel folder, e.g. `C:\Program Files\Roberts Space Industries\StarCitizen\PTU\USER.cfg` (create it if missing):
 
    ```ini
@@ -39,7 +39,7 @@ Works on **Windows** and **Linux** (Wine / LUG Helper / Lutris / Steam Proton). 
    ; server.game.telemetry.trigger.actions.enabled = 1
    ```
 
-4. **Launch the game.** `Game.log` should show `GameTelemetryService ... 127.0.0.1:50051 [Insecure]`.
+4. **Launch the game.** `Game.log` should show `GameTelemetryService ... 127.0.0.1:2942 [Insecure]`.
 5. **Run the bridge** and open <http://127.0.0.1:8765>:
 
    ```bash

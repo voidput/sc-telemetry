@@ -1,4 +1,6 @@
 """StarOrg Codex export -> mission details (codex.py). Invented export rows only."""
+import json
+
 from sctelemetry import codex
 
 
@@ -79,3 +81,41 @@ def test_cooldown_entries_fill_only_missing_contract_timers():
     assert st.cooldowns["Have_Test"] == {"basis": "gamedata", "cooldown_min": 1.0, "latest_min": 2.0}  # dataset wins
     assert st.cooldowns["Seen_Test"]["cooldown_min"] == 6.0 and st.cooldowns["Seen_Test"]["latest_min"] == 10.0  # seen-in-play raises earliest
     assert server.codex_fill_cooldowns(None, c) == 0 and server.codex_fill_cooldowns(st, c) == 0
+
+
+def _rifles():
+    """A contract paying three blueprints; the export names them by key only."""
+    bps = [{"recordName": f"CraftingBlueprintRecord.BP_CRAFT_rifle{s}", "id": f"id{s}",
+            "produces": f"rifle{s}", "producesNameKey": f"@item_Namerifle{s}"} for s in ("", "_a", "_b")]
+    return {"schema": 9, "reputationStandings": [], "blueprints": bps,
+            "blueprintPools": [{"name": "Pool", "blueprints": [{"blueprint": b["recordName"].split(".")[-1]} for b in bps]}],
+            "contracts": [{"debugName": "Job", "blueprintRewards": [{"pool": "Pool", "chance": 1.0}]}]}
+
+
+def test_blueprints_known_by_name_only_count_as_owned(tmp_path):
+    ini = tmp_path / "LIVE" / "Data" / "Localization" / "english" / "global.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text('﻿item_Namerifle=K2 Rifle\nitem_Namerifle_a,P=K2 "Camo" Rifle\n'
+                   'item_Namerifle_b=K2 Battery\nitem_Namerifle_short=K2\n', encoding="utf-8")
+    owned = {"entries": [{"entry": {"name": 'K2 "Camo" Rifle', "sources": [{"kind": "log"}]}},
+                         {"entry": {"name": "Other", "ids": ["zz"]}}]}
+    run = lambda *a, **k: type("R", (), {"returncode": 0, "stdout": json.dumps(owned).encode()})()
+    c = codex.Codex("LIVE", sc_dir=tmp_path, binary="x", run=run)
+    c.index(_rifles())
+    c.load_names()
+    assert c.rewards("job") == {"total": 3, "owned": 0, "missing": ["K2 Rifle", 'K2 "Camo" Rifle', "K2 Battery"]}
+    c.load_owned()                                   # the log entry has a name and no id
+    assert c.rewards("job")["owned"] == 1 and 'K2 "Camo" Rifle' not in c.rewards("job")["missing"]
+    c.names_source = lambda: ["[H] K2 Battery", None]   # a toast the bridge saw: tag and plain space
+    assert c.rewards("job") == {"total": 3, "owned": 2, "missing": ["K2 Rifle"]}
+    c.names_source = lambda: 1 / 0                    # a broken source never breaks the lookup
+    assert c.rewards("job")["owned"] == 1
+
+
+def test_without_the_game_text_name_only_blueprints_stay_missing(tmp_path):
+    c = codex.Codex("LIVE", sc_dir=tmp_path, binary="x")
+    c.index(_rifles())
+    c.load_names()
+    c.owned_names = {"k2 rifle"}
+    assert c.rewards("job") == {"total": 3, "owned": 0, "missing": ["rifle", "rifle a", "rifle b"]}
+    assert codex.norm_name(" [E-S3]  M5A Cannon ") == "m5a cannon"
